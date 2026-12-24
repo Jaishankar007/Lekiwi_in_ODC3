@@ -1,0 +1,71 @@
+<mujoco model="merryfair_ergonomic_chair">
+  <compiler angle="degree" coordinate="local" inertiafromgeom="true"/>
+
+  <option gravity="0 0 -9.81" timestep="0.002"/>
+
+  <asset>
+    <material name="mesh_charcoal" rgba="0.18 0.20 0.22 1" specular="0.3" shininess="0.3"/>
+    <material name="frame_dark" rgba="0.11 0.12 0.14 1" specular="0.5" shininess="0.5"/>
+    <material name="alu_base" rgba="0.65 0.68 0.72 1" metallic="0.8" roughness="0.35"/>
+    <material name="accent_trim" rgba="0.82 0.36 0.12 1" roughness="0.5"/>
+  </asset>
+
+  <worldbody>
+    <body name="ergo_chair" pos="0 0 0">
+      <body name="base_hub" pos="0 0 0.09">
+        <geom type="cylinder" size="0.045 0.03" material="frame_dark" mass="0.8"/>
+        <body name="leg_0" euler="0 0 0">
+          <geom type="box" pos="0.17 0 0" size="0.17 0.024 0.018" material="alu_base" mass="0.35"/>
+          <geom type="cylinder" euler="90 0 0" pos="0.32 0 -0.025" size="0.032 0.016" material="frame_dark" friction="1.2 0.02 0.002" mass="0.15"/>
+        </body>
+        <body name="leg_1" euler="0 0 72">
+          <geom type="box" pos="0.17 0 0" size="0.17 0.024 0.018" material="alu_base" mass="0.35"/>
+          <geom type="cylinder" euler="90 0 0" pos="0.32 0 -0.025" size="0.032 0.016" material="frame_dark" friction="1.2 0.02 0.002" mass="0.15"/>
+        </body>
+        <body name="leg_2" euler="0 0 144">
+          <geom type="box" pos="0.17 0 0" size="0.17 0.024 0.018" material="alu_base" mass="0.35"/>
+          <geom type="cylinder" euler="90 0 0" pos="0.32 0 -0.025" size="0.032 0.016" material="frame_dark" friction="1.2 0.02 0.002" mass="0.15"/>
+        </body>
+        <body name="leg_3" euler="0 0 216">
+          <geom type="box" pos="0.17 0 0" size="0.17 0.024 0.018" material="alu_base" mass="0.35"/>
+          <geom type="cylinder" euler="90 0 0" pos="0.32 0 -0.025" size="0.032 0.016" material="frame_dark" friction="1.2 0.02 0.002" mass="0.15"/>
+        </body>
+        <body name="leg_4" euler="0 0 288">
+          <geom type="box" pos="0.17 0 0" size="0.17 0.024 0.018" material="alu_base" mass="0.35"/>
+          <geom type="cylinder" euler="90 0 0" pos="0.32 0 -0.025" size="0.032 0.016" material="frame_dark" friction="1.2 0.02 0.002" mass="0.15"/>
+        </body>
+      </body>
+
+      <geom name="gas_lift" type="cylinder" pos="0 0 0.25" size="0.026 0.16" material="frame_dark" mass="1.2"/>
+
+      <body name="seat_body" pos="0 0 0.44">
+        <joint name="seat_swivel" type="hinge" axis="0 0 1" damping="1.5" limited="false"/>
+        <joint name="seat_tilt" type="hinge" axis="0 1 0" range="-18 8" stiffness="45" damping="4.0"/>
+
+        <geom name="seat_frame" type="box" pos="0 0 -0.02" size="0.24 0.23 0.018" material="frame_dark" mass="2.0"/>
+        <geom name="seat_cushion" type="box" pos="0.02 0 0.015" size="0.22 0.22 0.028" material="mesh_charcoal" mass="1.5"/>
+
+        <body name="arm_left" pos="0.02 0.26 0.11">
+          <geom type="box" pos="0 0 -0.05" size="0.025 0.022 0.07" material="frame_dark" mass="0.4"/>
+          <geom type="box" pos="0.02 0 0.025" size="0.12 0.045 0.014" material="mesh_charcoal" mass="0.3"/>
+        </body>
+        <body name="arm_right" pos="0.02 -0.26 0.11">
+          <geom type="box" pos="0 0 -0.05" size="0.025 0.022 0.07" material="frame_dark" mass="0.4"/>
+          <geom type="box" pos="0.02 0 0.025" size="0.12 0.045 0.014" material="mesh_charcoal" mass="0.3"/>
+        </body>
+
+        <body name="backrest_body" pos="-0.22 0 0.04">
+          <joint name="back_recline" type="hinge" axis="0 1 0" range="-25 5" stiffness="35" damping="3.5"/>
+          <geom name="spine_strut" type="box" pos="-0.03 0 0.16" euler="0 -10 0" size="0.02 0.06 0.18" material="alu_base" mass="0.9"/>
+          <geom name="lumbar_pad" type="box" pos="0.015 0 0.12" size="0.025 0.16 0.055" material="accent_trim" mass="0.4"/>
+          <geom name="back_mesh" type="box" pos="-0.01 0 0.29" euler="0 -8 0" size="0.022 0.22 0.24" material="mesh_charcoal" mass="1.8"/>
+
+          <body name="headrest_body" pos="-0.04 0 0.60">
+            <geom type="box" pos="-0.02 0 -0.04" size="0.015 0.04 0.05" material="frame_dark" mass="0.2"/>
+            <geom type="box" pos="0.0 0 0.02" euler="0 -12 0" size="0.022 0.13 0.065" material="mesh_charcoal" mass="0.4"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
