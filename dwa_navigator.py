@@ -39,7 +39,11 @@ class CombinedNavigator:
         self.planner_mode = planner_mode  # "dwa" | "astar"
         self._astar_fallback = AutonomousNavigator()
 
-        self.robot_radius = float(robot_radius) if robot_radius is not None else float(config.MAP_ROBOT_RADIUS_M)
+        self.robot_radius = (
+            float(robot_radius)
+            if robot_radius is not None
+            else max(0.15, float(config.MAP_ROBOT_RADIUS_M) - 0.02)
+        )
         self.inflation_radius = float(inflation_radius)
         self.inflation_weight = float(inflation_weight)
         self.replan_period = float(replan_period)
@@ -62,6 +66,7 @@ class CombinedNavigator:
         self._costmap_dirty: bool = True
         self._cached_vel: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._cached_vel_t: float = -1.0
+        self._tight_mode: bool = False
         self._vel_period_s: float = 0.045  # ~22 Hz DWA updates instead of 500 Hz redundant rollouts
 
         # Dual-layer EDT costmap caches
@@ -109,6 +114,7 @@ class CombinedNavigator:
         self.active = True
         self.path_found = True
         self.is_rotating_in_place = False
+        self._tight_mode = False
         self.waypoints = []
         self.last_plan_time = 0.0
         self._costmap_dirty = True
@@ -125,6 +131,7 @@ class CombinedNavigator:
             self.path_found = True
             self.is_rotating_in_place = False
             self.status_msg = "idle"
+        self._tight_mode = False
         self._astar_fallback.cancel_goal()
 
     def _sync_costmap(self, grid_map, curr_x: float, curr_y: float) -> None:
@@ -231,9 +238,12 @@ class CombinedNavigator:
         start = self._nearest_free(sx, sy, max_r=6)
         goal = self._nearest_free(gx, gy, max_r=8)
         if start is None or goal is None:
-            return self._astar_fallback._plan_astar(start_xy, goal_xy, grid_map)
+            wps, ok = self._astar_fallback._plan_astar(start_xy, goal_xy, grid_map)
+            self._tight_mode = bool(ok and self._astar_fallback._used_tight_infl)
+            return wps, ok
 
         if start == goal:
+            self._tight_mode = False
             return [grid_map.grid_to_world(*goal)], True
 
         res = self._res
@@ -274,8 +284,11 @@ class CombinedNavigator:
                     heapq.heappush(pq, (cand_g + math.hypot(goal[0] - nx, goal[1] - ny) * res, nxt))
 
         if not found:
-            return self._astar_fallback._plan_astar(start_xy, goal_xy, grid_map)
+            wps, ok = self._astar_fallback._plan_astar(start_xy, goal_xy, grid_map)
+            self._tight_mode = bool(ok and self._astar_fallback._used_tight_infl)
+            return wps, ok
 
+        self._tight_mode = False
         raw: list[tuple[int, int]] = [goal]
         while raw[-1] in came_from:
             raw.append(came_from[raw[-1]])
@@ -377,6 +390,21 @@ class CombinedNavigator:
         if self.goal_yaw is not None and dist_to_final <= dock_radius and len(self.waypoints) <= 3:
             self.status_msg = "precision dock"
             return self._fine_dock(curr_x, curr_y, curr_yaw, goal_tuple, yaw_err, ranges_2d, avoid_enabled)
+
+        if self._tight_mode:
+            self._astar_fallback.active = self.active
+            vel = self._astar_fallback.compute_velocity(
+                curr_x, curr_y, curr_yaw, ranges_2d, avoid_enabled=avoid_enabled, grid_map=grid_map
+            )
+            self.active = self._astar_fallback.active
+            self.waypoints = self._astar_fallback.waypoints
+            self.path_found = self._astar_fallback.path_found
+            self.goal_xy = self._astar_fallback.goal_xy
+            self.is_rotating_in_place = self._astar_fallback.is_rotating_in_place
+            if not self.active:
+                self._tight_mode = False
+            self.status_msg = "tight-astar" if self.active else "goal reached"
+            return vel
 
         now_t = time.perf_counter()
         if not self._costmap_dirty and (now_t - self._cached_vel_t) < self._vel_period_s and self.waypoints:

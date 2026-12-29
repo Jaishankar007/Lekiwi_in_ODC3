@@ -140,6 +140,8 @@ class NaiveAAFrontierExplorer(FrontierExplorer):
             candidates.append({"wx": wx, "wy": wy, "size": len(cl), "travel_m": travel_m, "score": score})
 
         candidates.sort(key=lambda c: c["score"])
+        if not candidates:
+            return super()._detect_frontier_candidates(grid_map, robot_x, robot_y, curr_yaw)
         self.last_cluster_count = len(candidates)
         return candidates
 

@@ -1,4 +1,5 @@
 import heapq
+import time
 import cv2
 import numpy as np
 from Objective_4_Combined import config
@@ -25,6 +26,8 @@ class AutonomousNavigator:
         self.waypoints: list[tuple[float, float]] = []
         self.path_found: bool = True
         self.is_rotating_in_place: bool = False
+        self._used_tight_infl: bool = False
+        self._last_failed_plan_t: float = 0.0
 
         # Only pivot in place if target is behind the robot (> 50 deg) OR if A* cannot find a path
         self.behind_start_tol = np.deg2rad(50.0)
@@ -49,6 +52,7 @@ class AutonomousNavigator:
         self.active = True
         self.path_found = True
         self.is_rotating_in_place = False
+        self._last_failed_plan_t = 0.0
         self.waypoints = []
         print(f"[Nav] Autonomous goal set -> X: {x:.2f} m, Y: {y:.2f} m")
 
@@ -62,35 +66,37 @@ class AutonomousNavigator:
             self.is_rotating_in_place = False
             print("[Nav] Autonomous navigation cancelled (manual override).")
 
-    def _plan_astar(
-        self, start_xy: tuple[float, float], goal_xy: tuple[float, float], grid_map
+    @staticmethod
+    def _tight_inflated_grid(grid_map) -> np.ndarray:
+        """1-cell (0.10m) obstacle inflation used only as escape/narrow-bay fallback."""
+        occ_binary = (grid_map.grid == grid_map.OCCUPIED).astype(np.uint8)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        return cv2.dilate(occ_binary, kernel)
+
+    def _run_astar_on_inflated(
+        self,
+        sx: int,
+        sy: int,
+        gx: int,
+        gy: int,
+        grid_map,
+        goal_xy: tuple[float, float],
+        inflated: np.ndarray,
+        dist_cells: np.ndarray,
     ) -> tuple[list[tuple[float, float]], bool]:
-        """
-        Centerline-preferring 8-connected A*.
-        Returns: (waypoints, path_found_flag)
-        """
-        inflated = grid_map.get_inflated_grid()
-        sx, sy = grid_map.world_to_grid(*start_xy)
-        gx, gy = grid_map.world_to_grid(*goal_xy)
-
-        if not grid_map.in_bounds(sx, sy) or not grid_map.in_bounds(gx, gy):
-            return [goal_xy], False
-
-        free_for_dt = (grid_map.grid != grid_map.OCCUPIED).astype(np.uint8)
-        dist_cells = cv2.distanceTransform(free_for_dt, cv2.DIST_L2, 5)
-
+        infl = inflated.copy()
         for dy in range(-1, 2):
             for dx in range(-1, 2):
                 if grid_map.in_bounds(sx + dx, sy + dy):
-                    inflated[sy + dy, sx + dx] = 0
+                    infl[sy + dy, sx + dx] = 0
 
-        if inflated[gy, gx] > 0:
+        if infl[gy, gx] > 0:
             found_alt = False
             for r in range(1, 8):
                 for dy in range(-r, r + 1):
                     for dx in range(-r, r + 1):
                         nx, ny = gx + dx, gy + dy
-                        if grid_map.in_bounds(nx, ny) and inflated[ny, nx] == 0:
+                        if grid_map.in_bounds(nx, ny) and infl[ny, nx] == 0:
                             gx, gy = nx, ny
                             found_alt = True
                             break
@@ -129,7 +135,7 @@ class AutonomousNavigator:
             cx, cy = current
             for dx, dy, step_cost in neighbors:
                 nx, ny = cx + dx, cy + dy
-                if not grid_map.in_bounds(nx, ny) or inflated[ny, nx] > 0:
+                if not grid_map.in_bounds(nx, ny) or infl[ny, nx] > 0:
                     continue
 
                 clearance = dist_cells[ny, nx]
@@ -143,10 +149,45 @@ class AutonomousNavigator:
                     heapq.heappush(open_heap, (tentative_g + h, (nx, ny)))
 
         return [goal_xy], False
+
+    def _plan_astar(
+        self, start_xy: tuple[float, float], goal_xy: tuple[float, float], grid_map
+    ) -> tuple[list[tuple[float, float]], bool]:
+        """
+        Centerline-preferring 8-connected A* with 1-cell fallback when pinched.
+        Returns: (waypoints, path_found_flag)
+        """
+        sx, sy = grid_map.world_to_grid(*start_xy)
+        gx, gy = grid_map.world_to_grid(*goal_xy)
+
+        if not grid_map.in_bounds(sx, sy) or not grid_map.in_bounds(gx, gy):
+            self._used_tight_infl = False
+            return [goal_xy], False
+
+        free_for_dt = (grid_map.grid != grid_map.OCCUPIED).astype(np.uint8)
+        dist_cells = cv2.distanceTransform(free_for_dt, cv2.DIST_L2, 5)
+
+        wps, ok = self._run_astar_on_inflated(
+            sx, sy, gx, gy, grid_map, goal_xy, grid_map.get_inflated_grid(), dist_cells
+        )
+        if ok:
+            self._used_tight_infl = False
+            return wps, True
+
+        wps_tight, ok_tight = self._run_astar_on_inflated(
+            sx, sy, gx, gy, grid_map, goal_xy, self._tight_inflated_grid(grid_map), dist_cells
+        )
+        self._used_tight_infl = ok_tight
+        return wps_tight, ok_tight
+
     def _is_path_still_valid(self, grid_map) -> bool:
         if not self.waypoints or not self.path_found:
             return False
-        inflated = grid_map.get_inflated_grid()
+        inflated = (
+            self._tight_inflated_grid(grid_map)
+            if self._used_tight_infl
+            else grid_map.get_inflated_grid()
+        )
         for wx, wy in self.waypoints:
             gx, gy = grid_map.world_to_grid(wx, wy)
             if grid_map.in_bounds(gx, gy) and inflated[gy, gx] > 0:
@@ -234,9 +275,12 @@ class AutonomousNavigator:
                 self.waypoints = [goal_tuple]
                 self.path_found = True
             elif not self._is_path_still_valid(grid_map):
-                self.waypoints, self.path_found = self._plan_astar(
-                    (curr_x, curr_y), goal_tuple, grid_map
-                )
+                now_t = time.perf_counter()
+                if self.path_found or (now_t - self._last_failed_plan_t) >= 0.20:
+                    self.waypoints, self.path_found = self._plan_astar(
+                        (curr_x, curr_y), goal_tuple, grid_map
+                    )
+                    self._last_failed_plan_t = now_t if not self.path_found else 0.0
         else:
             self.waypoints = [goal_tuple]
             self.path_found = True

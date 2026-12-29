@@ -17,6 +17,7 @@ import math
 import os
 import sys
 import time
+import cv2
 import mujoco
 import mujoco.viewer
 import numpy as np
@@ -107,6 +108,55 @@ def _update_occupancy_grid_any_lidar(
         wrist_depth_points_xy=wrist_occ,
         wrist_depth_free_xy=wrist_free,
     )
+
+
+def _save_frontier_png(grid_map: OccupancyGridMap, trajectory: list[tuple[float, float]], out_png: str) -> None:
+    """Saves a top-down 800x800 PNG snapshot of fused LiDAR/Depth occupancy and driven path."""
+    img = np.full((grid_map.dim, grid_map.dim, 3), 140, dtype=np.uint8)
+    img[grid_map.grid == grid_map.FREE] = (245, 245, 245)
+    img[grid_map.lidar_grid == grid_map.OCCUPIED] = (25, 25, 25)
+    img[grid_map.depth_grid == grid_map.OCCUPIED] = (140, 30, 140)
+    img[grid_map.wrist_depth_grid == grid_map.OCCUPIED] = (160, 60, 20)
+
+    if len(trajectory) > 1:
+        pts = [grid_map.world_to_grid(wx, wy) for wx, wy in trajectory]
+        for p1, p2 in zip(pts[:-1], pts[1:]):
+            if grid_map.in_bounds(*p1) and grid_map.in_bounds(*p2):
+                cv2.line(img, p1, p2, (255, 110, 20), 1)
+
+    img = cv2.flip(img, 0)
+    vis = cv2.resize(img, (800, 800), interpolation=cv2.INTER_NEAREST)
+    out_dir = os.path.dirname(out_png)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    cv2.imwrite(out_png, vis)
+    print(f"[Map] Saved explored map PNG to '{out_png}'")
+
+
+def save_exploration_outputs(
+    grid_map: OccupancyGridMap,
+    trajectory: list[tuple[float, float]],
+    out_map_path: str,
+    curr_x: float,
+    curr_y: float,
+    curr_yaw: float,
+    include_wrist: bool = False,
+) -> None:
+    """Saves fused .npz + PNGs for frontier, LiDAR, Base Depth, and optional Wrist Depth."""
+    grid_map.save_to_disk(out_map_path)
+    stem = os.path.splitext(out_map_path)[0]
+    _save_frontier_png(grid_map, trajectory, stem + "_frontier.png")
+    lidar_img, base_img, wrist_img = grid_map.render_all_sensor_images(curr_x, curr_y, curr_yaw)
+    cv2.imwrite(stem + "_lidar.png", lidar_img)
+    cv2.imwrite(stem + "_depth.png", base_img)
+    if include_wrist:
+        cv2.imwrite(stem + "_wrist_depth.png", wrist_img)
+        print(
+            f"[Map] Saved separate sensor PNGs: '{stem}_lidar.png', "
+            f"'{stem}_depth.png' & '{stem}_wrist_depth.png'"
+        )
+    else:
+        print(f"[Map] Saved separate sensor PNGs: '{stem}_lidar.png' & '{stem}_depth.png'")
 
 
 def _print_controls(lidar_mode: str, planner: str, has_chair: bool) -> None:
@@ -239,6 +289,29 @@ def run_simulation(args) -> None:
         prev_ekf_pose = estimator.x[:3].copy() if estimator is not None else None
         key6_was_down = False
         done_explore = False
+        trajectory: list[tuple[float, float]] = []
+        saved_explore_outputs = False
+        out_map_path = (
+            args.save_map
+            if args.save_map
+            else os.path.join(COMB_DIR, "maps", f"{args.env}_{robot_type}_map.npz")
+        )
+
+        def _save_explore_now() -> None:
+            nonlocal saved_explore_outputs
+            if explorer is None or saved_explore_outputs:
+                return
+            cx, cy, cyaw = controller.get_base_xy_yaw()
+            save_exploration_outputs(
+                grid_map,
+                trajectory,
+                out_map_path,
+                cx,
+                cy,
+                cyaw,
+                include_wrist=(robot_type == "tidybot"),
+            )
+            saved_explore_outputs = True
 
         def _step_once() -> bool:
             nonlocal step_count, latest_lidar_pkt, latest_depth_occ, latest_depth_free, latest_wrist_occ, latest_wrist_free
@@ -280,9 +353,12 @@ def run_simulation(args) -> None:
                     else controller.get_base_xy_yaw()
                 )
                 sim_t = float(data.time)
+                if not trajectory or math.hypot(rx - trajectory[-1][0], ry - trajectory[-1][1]) >= 0.15:
+                    trajectory.append((rx, ry))
                 if step_count % config.LIDAR_UPDATE_STEPS == 0:
-                    done_explore = explorer.update(grid_map, rx, ry, ryaw, sim_t)
-                    if done_explore:
+                    explorer.update(grid_map, rx, ry, ryaw, sim_t)
+                    if explorer.state == "DONE":
+                        _save_explore_now()
                         return True
                 vx_e, vy_e, wz_e = explorer.compute_velocity(
                     rx, ry, ryaw, latest_lidar_pkt.get("ranges_2d"), grid_map
@@ -557,7 +633,8 @@ def main() -> None:
     parser.add_argument("--random-seed", type=int, default=None, help="Optional RNG seed for random post-Scan-1 object movement")
     parser.add_argument("--headless", action="store_true", help="Run without viewer windows")
     parser.add_argument("--speed", type=float, default=1.0, help="Viewer playback speed")
-    parser.add_argument("--max-steps", type=int, default=150000, help="Max simulation steps")
+    parser.add_argument("--max-steps", type=int, default=300000, help="Max simulation steps")
+    parser.add_argument("--save-map", default=None, help="Optional .npz output path for --mode explore maps")
     args = parser.parse_args()
     run_simulation(args)
 

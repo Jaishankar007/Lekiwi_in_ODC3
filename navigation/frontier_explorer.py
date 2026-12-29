@@ -91,14 +91,18 @@ class FrontierExplorer:
         return best_cell
 
     def _compute_reachable_bfs(
-        self, grid_map: OccupancyGridMap, robot_x: float, robot_y: float
+        self, grid_map: OccupancyGridMap, robot_x: float, robot_y: float, tight: bool = False
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Runs 4-connected BFS over known FREE uninflated cells starting near the robot.
         Prevents leaking into UNKNOWN space outside walls or across unmapped obstacles.
         """
         grid = grid_map.grid
-        inflated = grid_map.get_inflated_grid()
+        if tight:
+            occ_binary = (grid == grid_map.OCCUPIED).astype(np.uint8)
+            inflated = cv2.dilate(occ_binary, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+        else:
+            inflated = grid_map.get_inflated_grid()
         free_safe = (grid == grid_map.FREE) & (inflated == 0)
 
         dim = grid_map.dim
@@ -127,20 +131,23 @@ class FrontierExplorer:
 
         return reachable, bfs_dist, inflated
 
-    def _detect_frontier_candidates(
+    def _collect_frontier_clusters(
         self,
         grid_map: OccupancyGridMap,
+        reachable: np.ndarray,
+        bfs_dist: np.ndarray,
+        inflated: np.ndarray,
         robot_x: float,
         robot_y: float,
         curr_yaw: float,
+        include_lidar_only: bool,
     ) -> list[dict]:
-        reachable, bfs_dist, inflated = self._compute_reachable_bfs(grid_map, robot_x, robot_y)
-        if not np.any(reachable):
-            self.last_cluster_count = 0
-            return []
-
-        unknown_u8 = (grid_map.grid == grid_map.UNKNOWN).astype(np.uint8)
-        unknown_adj = cv2.dilate(unknown_u8, self.CROSS_KERNEL) > 0
+        grid_unk = (grid_map.grid == grid_map.UNKNOWN).astype(np.uint8)
+        if include_lidar_only:
+            lidar_unk = (grid_map.lidar_grid == grid_map.UNKNOWN).astype(np.uint8)
+            unknown_adj = (cv2.dilate(grid_unk | lidar_unk, self.CROSS_KERNEL) > 0) | (lidar_unk > 0)
+        else:
+            unknown_adj = cv2.dilate(grid_unk, self.CROSS_KERNEL) > 0
         frontier_mask = reachable & unknown_adj
 
         num_labels, labels = cv2.connectedComponents(frontier_mask.astype(np.uint8), connectivity=8)
@@ -192,6 +199,39 @@ class FrontierExplorer:
             )
 
         candidates.sort(key=lambda c: c["score"])
+        return candidates
+
+    def _detect_frontier_candidates(
+        self,
+        grid_map: OccupancyGridMap,
+        robot_x: float,
+        robot_y: float,
+        curr_yaw: float,
+    ) -> list[dict]:
+        # Pass 1: standard inflation (0.20m) across unmapped open corridors (grid == UNKNOWN)
+        reachable, bfs_dist, inflated = self._compute_reachable_bfs(grid_map, robot_x, robot_y, tight=False)
+        candidates = (
+            self._collect_frontier_clusters(
+                grid_map, reachable, bfs_dist, inflated, robot_x, robot_y, curr_yaw, include_lidar_only=False
+            )
+            if np.any(reachable)
+            else []
+        )
+
+        # Pass 2: sweep remaining walkable pockets where Depth saw over obstacles but LiDAR stayed UNKNOWN
+        if not candidates and np.any(reachable):
+            candidates = self._collect_frontier_clusters(
+                grid_map, reachable, bfs_dist, inflated, robot_x, robot_y, curr_yaw, include_lidar_only=True
+            )
+
+        # Pass 3: tight 1-cell (0.10m) escape/narrow-bay fallback if trapped or tight bays remain
+        if not candidates:
+            reach_t, dist_t, infl_t = self._compute_reachable_bfs(grid_map, robot_x, robot_y, tight=True)
+            if np.any(reach_t):
+                candidates = self._collect_frontier_clusters(
+                    grid_map, reach_t, dist_t, infl_t, robot_x, robot_y, curr_yaw, include_lidar_only=True
+                )
+
         self.last_cluster_count = len(candidates)
         return candidates
 
@@ -235,16 +275,16 @@ class FrontierExplorer:
         for dy_l, dx_l in zip(ys_sub, xs_sub):
             gx = x0 + int(dx_l)
             gy = y0 + int(dy_l)
-            if dist_cells[gy, gx] < 1.1:
+            if dist_cells[gy, gx] < 1.0:
                 continue
             vx, vy = grid_map.grid_to_world(gx, gy)
             d_target = float(np.hypot(target_wx - vx, target_wy - vy))
-            if not (0.55 <= d_target <= 1.95):
+            if not (0.45 <= d_target <= 1.95):
                 continue
             if not self._is_sight_clear(grid_map, vx, vy, target_wx, target_wy):
                 continue
-            # Prefer ~1.15m stand-off + short travel distance
-            cost = float(bfs_dist[gy, gx]) * grid_map.res + 0.7 * abs(d_target - 1.15)
+            # Prefer ~1.05m stand-off + short travel distance
+            cost = float(bfs_dist[gy, gx]) * grid_map.res + 0.7 * abs(d_target - 1.05)
             if cost < best_view_cost:
                 best_view_cost = cost
                 yaw = float(np.arctan2(target_wy - vy, target_wx - vx))
@@ -261,23 +301,23 @@ class FrontierExplorer:
             grid_map.wrist_depth_grid if self.phase == "WRIST_DEPTH" else grid_map.depth_grid
         )
 
-    def _detect_depth_candidates(
+    def _collect_depth_candidates(
         self,
         grid_map: OccupancyGridMap,
+        reachable: np.ndarray,
+        bfs_dist: np.ndarray,
+        inflated: np.ndarray,
         robot_x: float,
         robot_y: float,
         curr_yaw: float,
+        depth_layer: np.ndarray,
     ) -> list[dict]:
-        """Finds LiDAR-free floor patches still UNKNOWN in the active depth layer."""
-        reachable, bfs_dist, inflated = self._compute_reachable_bfs(grid_map, robot_x, robot_y)
-        if not np.any(reachable):
-            self.last_cluster_count = 0
-            return []
-
-        depth_layer = self._active_depth_grid(grid_map)
         depth_unknown = (grid_map.lidar_grid == grid_map.FREE) & (depth_layer == grid_map.UNKNOWN)
         if not np.any(depth_unknown):
             depth_unknown = reachable & (depth_layer == grid_map.UNKNOWN)
+        if not np.any(depth_unknown):
+            return []
+
         num_labels, labels = cv2.connectedComponents(depth_unknown.astype(np.uint8), connectivity=8)
         dist_cells = cv2.distanceTransform((inflated == 0).astype(np.uint8), cv2.DIST_L2, 5)
 
@@ -288,48 +328,83 @@ class FrontierExplorer:
             if cluster_size < self.min_depth_cluster_size:
                 continue
 
+            # Sample 1.0m sub-tiles inside large patches so one occluded centroid cannot hide a whole region
+            seen_tiles: set[tuple[int, int]] = set()
+            sample_indices: list[int] = []
             cx = float(np.mean(xs))
             cy = float(np.mean(ys))
-            # Pick cluster cell nearest centroid
-            d2 = (xs - cx) ** 2 + (ys - cy) ** 2
-            idx_c = int(np.argmin(d2))
-            tgx, tgy = int(xs[idx_c]), int(ys[idx_c])
-            twx, twy = grid_map.grid_to_world(tgx, tgy)
-            if self._is_blacklisted(twx, twy):
-                continue
+            sample_indices.append(int(np.argmin((xs - cx) ** 2 + (ys - cy) ** 2)))
+            for idx_k in range(0, len(xs), max(1, len(xs) // 16)):
+                tile = (int(xs[idx_k]) // 10, int(ys[idx_k]) // 10)
+                if tile not in seen_tiles:
+                    seen_tiles.add(tile)
+                    sample_indices.append(idx_k)
 
-            vp = self._find_depth_viewpoint(
-                grid_map, reachable, bfs_dist, dist_cells, twx, twy, tgx, tgy
-            )
-            if vp is None:
-                continue
-            vwx, vwy, vyaw, vgx, vgy = vp
-            if self._is_blacklisted(vwx, vwy):
-                continue
+            for idx_s in dict.fromkeys(sample_indices):
+                tgx, tgy = int(xs[idx_s]), int(ys[idx_s])
+                twx, twy = grid_map.grid_to_world(tgx, tgy)
+                if self._is_blacklisted(twx, twy):
+                    continue
+                if not self._depth_target_still_exists(grid_map, twx, twy):
+                    continue
 
-            travel_m = float(bfs_dist[vgy, vgx]) * grid_map.res
-            if not np.isfinite(travel_m):
-                continue
+                vp = self._find_depth_viewpoint(
+                    grid_map, reachable, bfs_dist, dist_cells, twx, twy, tgx, tgy
+                )
+                if vp is None:
+                    continue
+                vwx, vwy, vyaw, vgx, vgy = vp
+                if self._is_blacklisted(vwx, vwy):
+                    continue
 
-            bearing = float(np.arctan2(vwy - robot_y, vwx - robot_x))
-            ang_penalty = 0.25 * (1.0 - float(np.cos(bearing - curr_yaw)))
-            size_bonus = 0.14 * min(cluster_size, 40)
-            score = travel_m - size_bonus + ang_penalty
+                travel_m = float(bfs_dist[vgy, vgx]) * grid_map.res
+                if not np.isfinite(travel_m):
+                    continue
 
-            candidates.append(
-                {
-                    "wx": vwx,
-                    "wy": vwy,
-                    "yaw": vyaw,
-                    "target_wx": twx,
-                    "target_wy": twy,
-                    "size": cluster_size,
-                    "travel_m": travel_m,
-                    "score": score,
-                }
-            )
+                bearing = float(np.arctan2(vwy - robot_y, vwx - robot_x))
+                ang_penalty = 0.25 * (1.0 - float(np.cos(bearing - curr_yaw)))
+                size_bonus = 0.14 * min(cluster_size, 40)
+                score = travel_m - size_bonus + ang_penalty
+
+                candidates.append(
+                    {
+                        "wx": vwx,
+                        "wy": vwy,
+                        "yaw": vyaw,
+                        "target_wx": twx,
+                        "target_wy": twy,
+                        "size": cluster_size,
+                        "travel_m": travel_m,
+                        "score": score,
+                    }
+                )
 
         candidates.sort(key=lambda c: c["score"])
+        return candidates
+
+    def _detect_depth_candidates(
+        self,
+        grid_map: OccupancyGridMap,
+        robot_x: float,
+        robot_y: float,
+        curr_yaw: float,
+    ) -> list[dict]:
+        """Finds LiDAR-free/reachable floor patches still UNKNOWN in the active depth layer."""
+        depth_layer = self._active_depth_grid(grid_map)
+        reachable, bfs_dist, inflated = self._compute_reachable_bfs(grid_map, robot_x, robot_y, tight=False)
+        candidates = (
+            self._collect_depth_candidates(
+                grid_map, reachable, bfs_dist, inflated, robot_x, robot_y, curr_yaw, depth_layer
+            )
+            if np.any(reachable)
+            else []
+        )
+        if not candidates:
+            reach_t, dist_t, infl_t = self._compute_reachable_bfs(grid_map, robot_x, robot_y, tight=True)
+            if np.any(reach_t):
+                candidates = self._collect_depth_candidates(
+                    grid_map, reach_t, dist_t, infl_t, robot_x, robot_y, curr_yaw, depth_layer
+                )
         self.last_cluster_count = len(candidates)
         return candidates
 
@@ -345,9 +420,12 @@ class FrontierExplorer:
         if y0 >= y1 or x0 >= x1:
             return False
         depth_layer = self._active_depth_grid(grid_map)
-        sub_free = grid_map.grid[y0:y1, x0:x1] == grid_map.FREE
+        sub_free = (
+            (grid_map.grid[y0:y1, x0:x1] == grid_map.FREE)
+            | (grid_map.lidar_grid[y0:y1, x0:x1] == grid_map.FREE)
+        )
         sub_d_unk = depth_layer[y0:y1, x0:x1] == grid_map.UNKNOWN
-        return int(np.sum(sub_free & sub_d_unk)) >= 3
+        return int(np.sum(sub_free & sub_d_unk)) >= 2
 
     def _goal_frontier_still_exists(
         self, grid_map: OccupancyGridMap, gx_w: float, gy_w: float
@@ -362,10 +440,11 @@ class FrontierExplorer:
             return False
 
         sub_grid = grid_map.grid[y0:y1, x0:x1]
-        unknown_u8 = (sub_grid == grid_map.UNKNOWN).astype(np.uint8)
+        sub_lidar = grid_map.lidar_grid[y0:y1, x0:x1]
+        unknown_u8 = ((sub_grid == grid_map.UNKNOWN) | (sub_lidar == grid_map.UNKNOWN)).astype(np.uint8)
         if not np.any(unknown_u8):
             return False
-        unknown_adj = cv2.dilate(unknown_u8, self.CROSS_KERNEL) > 0
+        unknown_adj = (cv2.dilate(unknown_u8, self.CROSS_KERNEL) > 0) | (unknown_u8 > 0)
         return bool(np.any((sub_grid == grid_map.FREE) & unknown_adj))
 
     def _select_next_frontier(
@@ -532,6 +611,10 @@ class FrontierExplorer:
                 tx, ty = float(self.current_target_xy[0]), float(self.current_target_xy[1])
                 if self._depth_target_still_exists(grid_map, tx, ty):
                     self.blacklist.append((tx, ty))
+            elif self.phase == "LIDAR" and self.current_goal_xy is not None:
+                gx, gy = float(self.current_goal_xy[0]), float(self.current_goal_xy[1])
+                if self._goal_frontier_still_exists(grid_map, gx, gy):
+                    self.blacklist.append((gx, gy))
             self._advance_to_next_frontier(grid_map, curr_x, curr_y, curr_yaw, sim_time)
             return
 
@@ -561,7 +644,19 @@ class FrontierExplorer:
             self.last_recheck_t = sim_time
             gx, gy = float(self.current_goal_xy[0]), float(self.current_goal_xy[1])
             cgx, cgy = grid_map.world_to_grid(gx, gy)
-            inflated = grid_map.get_inflated_grid()
+            astar_fb = getattr(self.navigator, "_astar_fallback", None)
+            using_tight = (
+                getattr(self.navigator, "_used_tight_infl", False)
+                or getattr(self.navigator, "_tight_mode", False)
+                or getattr(astar_fb, "_used_tight_infl", False)
+            )
+            if using_tight:
+                occ_bin = (grid_map.grid == grid_map.OCCUPIED).astype(np.uint8)
+                inflated = cv2.dilate(
+                    occ_bin, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+                )
+            else:
+                inflated = grid_map.get_inflated_grid()
             goal_blocked = not grid_map.in_bounds(cgx, cgy) or inflated[cgy, cgx] > 0
             if self.phase in ("DEPTH", "WRIST_DEPTH") and self.current_target_xy is not None:
                 tx, ty = float(self.current_target_xy[0]), float(self.current_target_xy[1])
@@ -573,7 +668,14 @@ class FrontierExplorer:
                     (sim_time - self.current_goal_start_t) > 1.0
                     and not self._goal_frontier_still_exists(grid_map, gx, gy)
                 )
-            if goal_blocked or goal_cleared:
+            if goal_blocked:
+                self._blacklist_current_goal("goal blocked")
+                self._advance_to_next_frontier(grid_map, curr_x, curr_y, curr_yaw, sim_time)
+            elif goal_cleared:
+                if self.phase in ("DEPTH", "WRIST_DEPTH") and self.current_target_xy is not None:
+                    self.blacklist.append(
+                        (float(self.current_target_xy[0]), float(self.current_target_xy[1]))
+                    )
                 self.navigator.cancel_goal()
                 self._advance_to_next_frontier(grid_map, curr_x, curr_y, curr_yaw, sim_time)
 
