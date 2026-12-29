@@ -6,6 +6,7 @@ from Objective_4_Combined import config
 
 class ViewerManager:
     def __init__(self, model: mujoco.MjModel):
+        self.model = model
         self.site_id = mujoco.mj_name2id(
             model, mujoco.mjtObj.mjOBJ_SITE, config.LIDAR_SITE_NAME
         )
@@ -17,6 +18,9 @@ class ViewerManager:
         self.show_map = config.DEFAULT_SHOW_MAP
         self.last_lookat = None
         self._pending_jump: tuple[float, np.ndarray] | None = None
+        self._last_handled_dbl_t: float = 0.0
+        self._env_geomgroup = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)
+        self._ray_gid = np.zeros(1, dtype=np.int32)
 
     def key_callback(self, keycode: int):
         key = chr(keycode).upper() if 0 <= keycode < 256 else ""
@@ -39,18 +43,47 @@ class ViewerManager:
             self.show_map = not self.show_map
             print(f"[Toggle] 2D Warehouse Map Window: {'ON' if self.show_map else 'OFF'}")
 
+    def _has_nearby_small_object(self, data: mujoco.MjData, px: float, py: float) -> bool:
+        """Pure geometric height-bump probe (no body IDs/names) for near-object floor clicks."""
+        down = np.array([0.0, 0.0, -1.0], dtype=float)
+        zs: list[float] = []
+        offsets = (-0.125, -0.10, -0.075, -0.05, -0.025, 0.0, 0.025, 0.05, 0.075, 0.10, 0.125)
+        for dx in offsets:
+            for dy in offsets:
+                origin = np.array([px + dx, py + dy, 0.28], dtype=float)
+                dist = float(
+                    mujoco.mj_ray(
+                        self.model,
+                        data,
+                        origin,
+                        down,
+                        self._env_geomgroup,
+                        1,
+                        -1,
+                        self._ray_gid,
+                    )
+                )
+                if dist >= 0.0:
+                    zs.append(float(origin[2] - dist))
+        if not zs:
+            return False
+        z_arr = np.asarray(zs, dtype=float)
+        # Compact graspable bump sits 1.2cm..14cm above floor without adjacent tall walls/tables or wide pads
+        if np.any(z_arr > 0.15):
+            return False
+        bump_cnt = int(np.sum((z_arr >= 0.012) & (z_arr <= 0.14)))
+        return 1 <= bump_cnt <= 36
+
     def check_double_click_action(
         self, viewer, data: mujoco.MjData, is_holding: bool = False, kb_handler=None
     ) -> tuple[str, object] | None:
         """
         Detects when the user double-clicks in the MuJoCo viewer (MuJoCo Right double-click
         snaps cam.lookat, while ignoring scroll zoom and right-click pan drags):
-        - If a spot on the concrete floor (Z < 0.012m) is clicked, returns ("move", (x, y)).
-        - If an object or elevated region is clicked while empty-handed (Z >= 0.012m),
-          returns ("pick", np.array([x, y, z])) for the wrist RGB-D detector.
-        - If an elevated surface (Z >= 0.06m) is clicked while holding an object,
-          returns ("place", np.array([x, y, z])).
-        - Otherwise returns None.
+        - If holding an object and the floor (Z < 0.012m) or a reachable surface (Z >= 0.045m)
+          is double-clicked, returns ("place", np.array([x, y, z])).
+        - If empty-handed and clicked near/on a compact object, returns ("pick_hint", ...) or ("pick", ...).
+        - If empty-handed on empty floor, returns ("move", (x, y)).
         """
         curr_lookat = np.array(viewer.cam.lookat, dtype=float)
         if self.last_lookat is None:
@@ -77,6 +110,16 @@ class ViewerManager:
             ):
                 target_lookat = self._pending_jump[1]
                 self._pending_jump = None
+                self._last_handled_dbl_t = dbl_time
+                kb_handler.consume_double_click()
+            elif (
+                dbl_time > 0.0
+                and dbl_time != self._last_handled_dbl_t
+                and (now - dbl_time) <= 0.25
+                and jump_dist <= 0.015
+            ):
+                target_lookat = curr_lookat.copy()
+                self._last_handled_dbl_t = dbl_time
                 kb_handler.consume_double_click()
             else:
                 return None
@@ -86,16 +129,18 @@ class ViewerManager:
             target_lookat = curr_lookat
 
         if target_lookat[2] < 0.012:
-            if is_holding and kb_handler is not None:
-                from pynput import keyboard as _kb
-                if _kb.Key.shift in kb_handler.pressed_keys or _kb.Key.shift_r in kb_handler.pressed_keys:
-                    return ("place", target_lookat.copy())
+            if is_holding:
+                return ("place", target_lookat.copy())
+            if self._has_nearby_small_object(
+                data, float(target_lookat[0]), float(target_lookat[1])
+            ):
+                return ("pick_hint", target_lookat.copy())
             return ("move", (float(target_lookat[0]), float(target_lookat[1])))
 
         if not is_holding:
             return ("pick", target_lookat.copy())
 
-        if target_lookat[2] >= 0.055:
+        if target_lookat[2] >= 0.045:
             return ("place", target_lookat.copy())
 
         return None

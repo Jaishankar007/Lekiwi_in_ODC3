@@ -57,17 +57,12 @@ ODC3_DEMO_PROPS = [
     ("floor_purple_box", "box", (1.90, 2.30, 0.06), (0.065, 0.065, 0.06), "0.70 0.22 0.86 1"),
 ]
 
-# Compact jaw-sized graspable objects on the ODC3 floor + low drop pads for Pick & Place demos
+# Compact jaw-sized graspable objects on the ODC3 floor for Pick & Place demos
 ODC3_PICK_PROPS = [
     ("pick_red_cube", "box", (6.50, -0.35, 0.022), (0.016, 0.016, 0.022), "0.94 0.16 0.16 1"),
     ("pick_green_cube", "box", (6.50, 0.35, 0.022), (0.016, 0.016, 0.022), "0.16 0.82 0.28 1"),
     ("pick_blue_cyl", "cylinder", (6.15, -1.65, 0.024), (0.015, 0.024), "0.14 0.45 0.95 1"),
     ("pick_yellow_cube", "box", (6.15, 1.65, 0.022), (0.016, 0.016, 0.022), "0.96 0.82 0.12 1"),
-]
-
-ODC3_DROP_PADS = [
-    ("floor_drop_pad_green", (6.50, 0.85, 0.035), (0.18, 0.18, 0.035), "0.18 0.72 0.34 1"),
-    ("floor_drop_pad_amber", (6.10, -2.05, 0.035), (0.18, 0.18, 0.035), "0.92 0.62 0.14 1"),
 ]
 
 
@@ -153,18 +148,6 @@ def load_combined_model(
                             "rgba": rgba,
                             "friction": "1.4 0.01 0.001",
                             "condim": "4",
-                        },
-                    )
-                for name, pos, size, rgba in ODC3_DROP_PADS:
-                    body = ET.SubElement(wb, "body", {"name": name, "pos": f"{pos[0]} {pos[1]} {pos[2]}"})
-                    ET.SubElement(
-                        body,
-                        "geom",
-                        {
-                            "type": "box",
-                            "size": " ".join(str(s) for s in size),
-                            "rgba": rgba,
-                            "friction": "1.2 0.01 0.001",
                         },
                     )
 

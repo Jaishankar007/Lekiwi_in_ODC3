@@ -163,8 +163,8 @@ def _print_controls(lidar_mode: str, planner: str, has_chair: bool) -> None:
     print("\n================ Objective 4 Combined ================")
     print(f"Sensor Mode : {lidar_mode}  (Press '6' in viewer to toggle 2d_rgbd <-> 3d_multiring)")
     print(f"Nav Planner : {planner}")
-    print("Goal Move   : Double-click floor in MuJoCo")
-    print("Pick/Place  : Double-click floor object to pick; double-click low drop pad (or Shift+double-click floor) to place")
+    print("Goal Move   : Double-click empty floor in MuJoCo (when gripper is empty)")
+    print("Pick/Place  : Double-click on/near floor object to pick; double-click floor spot to place when holding")
     if has_chair:
         print("Select Chair: Ctrl + right-double-click any ODC3 chair, OR press '7' to cycle nearest chairs")
         print("Move Chair  : Y/H (+X/-X), U/J (+Y/-Y), ,/. (rotate), I (toggle auto-patrol)")
@@ -534,9 +534,10 @@ def run_simulation(args) -> None:
                         w_out = cam_out["wrist"]
                         if "rgb" in w_out and "depth" in w_out:
                             ee_pos_w, _ = controller._get_ee_world_pose()
+                            locked_pos = pick_controller.est_obj_pos
                             hint = (
-                                pick_controller.est_obj_pos
-                                if pick_controller.est_obj_pos is not None
+                                locked_pos
+                                if locked_pos is not None
                                 else pick_controller.pick_hint_w
                             )
                             dets = detector.detect_objects(
@@ -545,8 +546,17 @@ def run_simulation(args) -> None:
                             )
                             target_det = None
                             if dets and hint is not None:
-                                if float(np.linalg.norm(dets[0].center_w - hint)) <= 0.11:
-                                    target_det = dets[0]
+                                if locked_pos is not None:
+                                    # Tight tracking gate once locked onto the object
+                                    if float(np.linalg.norm(dets[0].center_w - locked_pos)) <= 0.11:
+                                        target_det = dets[0]
+                                else:
+                                    # Initial click selection: pick closest detected object near user click
+                                    dxy = float(np.hypot(dets[0].center_w[0] - hint[0], dets[0].center_w[1] - hint[1]))
+                                    dz = abs(float(dets[0].center_w[2] - hint[2]))
+                                    if dxy <= 0.25 and dz <= 0.14:
+                                        target_det = dets[0]
+                                if target_det is not None:
                                     pick_controller.update_vision(target_det, controller)
                             if show_w:
                                 w_out["rgb"] = detector.draw_detections(w_out["rgb"], dets, target_det=target_det)

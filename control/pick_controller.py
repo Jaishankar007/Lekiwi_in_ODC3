@@ -50,6 +50,7 @@ class PickController:
         self.is_holding: bool = False
         self.held_name: str = ""
         self.held_half_height: float = 0.022
+        self._carry_grip_target: float | None = None
 
         self.stand_xy: tuple[float, float] | None = None
         self.stand_yaw: float = 0.0
@@ -70,7 +71,14 @@ class PickController:
         self._place_release_ok: bool = False
 
         self._jaw_body_ids: set[int] = set()
-        for bname in ("Fixed_Jaw", "Moving_Jaw"):
+        for bname in (
+            "Fixed_Jaw",
+            "Moving_Jaw",
+            "left_pad",
+            "right_pad",
+            "left_silicone_pad",
+            "right_silicone_pad",
+        ):
             bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, bname)
             if bid >= 0:
                 self._jaw_body_ids.add(int(bid))
@@ -91,8 +99,8 @@ class PickController:
         self.home_quat_rel = np.zeros(4)
         mujoco.mju_mat2Quat(self.home_quat_rel, R_home.flatten())
 
-        # Vertical cradle orientation tilted 35 deg up (Wrist_Roll ~ 0) so payload sits securely while driving
-        up = np.deg2rad(35.0)
+        # Vertical cradle orientation tilted 48 deg up tucked inside base footprint so payload clears desks while driving
+        up = np.deg2rad(48.0)
         R_carry = np.array(
             [
                 [-np.sin(up), 0.0, np.cos(up)],
@@ -104,7 +112,7 @@ class PickController:
         self.carry_quat_rel = np.zeros(4)
         mujoco.mju_mat2Quat(self.carry_quat_rel, R_carry.flatten())
         self.tuck_pos_rel = np.array([0.21, 0.016, 0.31], dtype=float)
-        self.carry_pos_rel = np.array([0.21, 0.016, 0.32], dtype=float)
+        self.carry_pos_rel = np.array([0.145, 0.010, 0.35], dtype=float)
 
     @property
     def active(self) -> bool:
@@ -117,11 +125,42 @@ class PickController:
         )
 
     def _get_jaw_qpos(self, controller) -> float:
+        if hasattr(controller, "get_gripper_qpos"):
+            return float(controller.get_gripper_qpos())
         jnt_id = int(self.model.actuator_trnid.item((controller.grip_act_id, 0)))
         if jnt_id < 0:
             return 0.0
         qadr = int(self.model.jnt_qposadr.item(jnt_id))
         return float(self.data.qpos.item(qadr))
+
+    def _apply_carry_grip(self, controller) -> None:
+        """Applies a locked compliant holding target so the V-jaw neither crushes nor ratchets open."""
+        if getattr(controller, "is_lekiwi", True):
+            if self._carry_grip_target is None:
+                jaw_q = self._get_jaw_qpos(controller)
+                if jaw_q >= self.JAW_HOLD_MIN_RAD:
+                    span = max(abs(controller.grip_open_val - controller.grip_close_val), 1e-6)
+                    safe_max = controller.grip_open_val - 0.25 * span
+                    self._carry_grip_target = float(
+                        np.clip(jaw_q - 0.055, controller.grip_close_val, safe_max)
+                    )
+            if self._carry_grip_target is not None:
+                controller.set_gripper_target(self._carry_grip_target)
+                return
+        controller.set_gripper_target(controller.grip_close_val)
+
+    @staticmethod
+    def _is_jaw_holding(controller, jaw_q: float) -> bool:
+        if getattr(controller, "is_lekiwi", True):
+            return jaw_q >= PickController.JAW_HOLD_MIN_RAD
+        # Robotiq 2F-85: 0.0 rad = open, ~0.80 rad = closed empty
+        return 0.04 <= jaw_q <= 0.74
+
+    @staticmethod
+    def _is_jaw_released(controller, jaw_q: float) -> bool:
+        if getattr(controller, "is_lekiwi", True):
+            return jaw_q >= controller.grip_open_val - 0.08
+        return jaw_q <= 0.12
 
     def _has_jaw_object_contact(self) -> bool:
         """Simulates a gripper tactile sensor: True if any movable object still touches the jaws."""
@@ -158,7 +197,7 @@ class PickController:
             # Only check physical jaw closure when gripper has had time to settle closed
             if self.state in (PickState.IDLE, PickState.CARRY, PickState.PLACE_NAVIGATE):
                 jaw_q = self._get_jaw_qpos(controller)
-                if jaw_q < self.JAW_HOLD_MIN_RAD:
+                if not self._is_jaw_holding(controller, jaw_q):
                     self._clear_held(f"jaw closed empty ({jaw_q:.3f} rad)")
                     return False
 
@@ -287,7 +326,7 @@ class PickController:
         if self.is_holding_object(controller):
             print(
                 "[Pick] Cannot pick another object: already holding an item. "
-                "Double-click an elevated surface (table, tote, or shelf) to place it, "
+                "Double-click any floor spot or reachable surface to place it, "
                 "or press 'O' to release it first."
             )
             return
@@ -298,6 +337,7 @@ class PickController:
         self.est_obj_size = None
         self.vision_seen = False
         self.place_target_w = None
+        self._carry_grip_target = None
 
         stand_xy, stand_yaw, approach_dir = self._find_stand_pose_from_map(
             click_w, controller, grid_map
@@ -334,7 +374,7 @@ class PickController:
 
         surface_z = self._probe_surface_z(px, py, pz, set())
         if surface_z is None or surface_z < -0.01 or surface_z > 0.45:
-            print("[Place] Please double-click a reachable surface (floor, drop pad, table, tote, or shelf).")
+            print("[Place] Please double-click a reachable floor spot or surface.")
             return False
 
         target_w = np.array(
@@ -401,6 +441,7 @@ class PickController:
         self.vision_seen = False
         self.stand_xy = None
         self.place_target_w = None
+        self._carry_grip_target = None
 
     def _raycast_env(
         self, origin: np.ndarray, direction: np.ndarray
@@ -506,8 +547,11 @@ class PickController:
         grid_map=None,
         z_corridor: float | None = None,
     ) -> tuple[tuple[float, float], float, np.ndarray, bool]:
-        curr_x = float(self.data.xpos[self.model.body("base_plate_layer_1_link").id][0])
-        curr_y = float(self.data.xpos[self.model.body("base_plate_layer_1_link").id][1])
+        base_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "base_plate_layer_1_link")
+        if base_id < 0:
+            base_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "base_link")
+        curr_x = float(self.data.xpos[base_id][0])
+        curr_y = float(self.data.xpos[base_id][1])
         inflated = grid_map.get_inflated_grid() if grid_map is not None else None
 
         best_score = float("inf")
@@ -672,12 +716,15 @@ class PickController:
 
         elif self.state == PickState.VISUAL_DETECT:
             controller.set_gripper_target(controller.grip_open_val)
-            # Aim wrist camera ~18 cm in front of the hint (camera is mounted 4.5 cm above & tilted 36 deg down)
-            look_pitch = 20.0 if self.pick_hint_w[2] < 0.14 else 0.0
+            # Aim wrist camera in front of the hint (wider cone if user clicked floor near object)
+            is_floor_hint = self.pick_hint_w[2] < 0.015
+            look_pitch = 26.0 if is_floor_hint else (20.0 if self.pick_hint_w[2] < 0.14 else 0.0)
             look_quat_w, z_axis = self._compute_grasp_quat(
                 self.approach_dir_xy, self.pick_hint_w[2], pitch_deg=look_pitch
             )
-            look_pos_w = self.pick_hint_w - 0.17 * z_axis + np.array([0.0, 0.0, 0.055], dtype=float)
+            look_back = 0.21 if is_floor_hint else 0.17
+            look_up = 0.075 if is_floor_hint else 0.055
+            look_pos_w = self.pick_hint_w - look_back * z_axis + np.array([0.0, 0.0, look_up], dtype=float)
             controller.step_arm_towards_world(
                 look_pos_w, look_quat_w, lin_speed=0.26, ang_speed=1.4
             )
@@ -723,7 +770,7 @@ class PickController:
             controller.step_arm_towards_base(
                 self.tuck_pos_rel, self.home_quat_rel, lin_speed=0.26, ang_speed=1.4
             )
-            if navigator is None or not navigator.active or self.state_elapsed >= 1.8:
+            if navigator is None or not navigator.active or self.state_elapsed >= 3.5:
                 if navigator is not None and navigator.active:
                     navigator.cancel_goal()
                 if self.est_obj_pos is not None:
@@ -756,7 +803,7 @@ class PickController:
 
             if (pos_err < 0.018 and rot_err < 0.16) or self.state_elapsed > 3.0:
                 self.grasp_obj_pos = self.est_obj_pos.copy()
-                self.grasp_obj_pos[2] += 0.003 if self.est_obj_pos[2] >= 0.08 else 0.008
+                self.grasp_obj_pos[2] += 0.002 if self.est_obj_pos[2] >= 0.08 else 0.002
                 self.grasp_quat_w = grasp_quat_w.copy()
                 self.state = PickState.APPROACH
                 self.state_elapsed = 0.0
@@ -776,6 +823,7 @@ class PickController:
             if pos_err < 0.010 or self.state_elapsed > 1.8:
                 self.hold_pos_w = target_grasp_w.copy()
                 self.hold_quat_w = grasp_quat_w.copy()
+                self._carry_grip_target = None
                 self.state = PickState.CLOSE_GRIPPER
                 self.state_elapsed = 0.0
                 print("[Pick] Closing gripper...")
@@ -784,14 +832,17 @@ class PickController:
             controller.step_arm_towards_world(
                 self.hold_pos_w, self.hold_quat_w, lin_speed=0.12, ang_speed=0.8
             )
-            controller.set_gripper_target(controller.grip_close_val)
+            if self.state_elapsed < 0.35:
+                controller.set_gripper_target(controller.grip_close_val)
+            else:
+                self._apply_carry_grip(controller)
 
             if self.state_elapsed >= 0.65:
                 self.state = PickState.LIFT
                 self.state_elapsed = 0.0
 
         elif self.state == PickState.LIFT:
-            controller.set_gripper_target(controller.grip_close_val)
+            self._apply_carry_grip(controller)
             lift_dz = 0.045 if (0.08 <= self.hold_pos_w[2] <= 0.21) else 0.075
             lift_pos_w = self.hold_pos_w + np.array([0.0, 0.0, lift_dz], dtype=float)
 
@@ -808,7 +859,7 @@ class PickController:
                 self.state_elapsed = 0.0
 
         elif self.state == PickState.RETRACT:
-            controller.set_gripper_target(controller.grip_close_val)
+            self._apply_carry_grip(controller)
             retract_pos_w = self.hold_pos_w - np.array(
                 [0.10 * self.approach_dir_xy[0], 0.10 * self.approach_dir_xy[1], 0.0],
                 dtype=float,
@@ -826,7 +877,7 @@ class PickController:
                 self.state_elapsed = 0.0
 
         elif self.state == PickState.CARRY:
-            controller.set_gripper_target(controller.grip_close_val)
+            self._apply_carry_grip(controller)
             controller.step_arm_towards_base(
                 self.carry_pos_rel, self.carry_quat_rel, lin_speed=0.24, ang_speed=3.0
             )
@@ -844,7 +895,7 @@ class PickController:
                 and carry_rot_err < 0.08
             ) or self.state_elapsed >= 2.2:
                 jaw_q = self._get_jaw_qpos(controller)
-                if jaw_q >= self.JAW_HOLD_MIN_RAD:
+                if self._is_jaw_holding(controller, jaw_q):
                     self.is_holding = True
                     self.held_name = "detected_object"
                     if self.est_obj_size is not None:
@@ -852,8 +903,8 @@ class PickController:
                             np.clip(self.est_obj_size[2] * 0.5, 0.015, 0.040)
                         )
                     print(
-                        f"[Pick] Holding object (jaw={jaw_q:.3f} rad)! Double-click an elevated "
-                        "surface (table, tote, or shelf) to place it, or double-click floor to move."
+                        f"[Pick] Holding object (jaw={jaw_q:.3f} rad)! Double-click any floor spot "
+                        "or reachable surface to place it there."
                     )
                 else:
                     self.is_holding = False
@@ -881,7 +932,7 @@ class PickController:
             return
 
         if self.state == PickState.PLACE_NAVIGATE:
-            controller.set_gripper_target(controller.grip_close_val)
+            self._apply_carry_grip(controller)
             controller.step_arm_towards_base(
                 self.carry_pos_rel, self.carry_quat_rel, lin_speed=0.24, ang_speed=2.5
             )
@@ -913,7 +964,7 @@ class PickController:
                 print("[Place] Reached stand pose; positioning held object...")
 
         elif self.state == PickState.PLACE_PRE:
-            controller.set_gripper_target(controller.grip_close_val)
+            self._apply_carry_grip(controller)
             if self.place_over_wall:
                 pre_pos_w = self.place_target_w + np.array([0.0, 0.0, 0.08], dtype=float)
             else:
@@ -938,7 +989,7 @@ class PickController:
                 self.state_elapsed = 0.0
 
         elif self.state == PickState.PLACE_DESCEND:
-            controller.set_gripper_target(controller.grip_close_val)
+            self._apply_carry_grip(controller)
             descend_pos_w = self.place_target_w.copy()
             if self.place_over_wall:
                 descend_pos_w[2] += 0.006
@@ -965,7 +1016,11 @@ class PickController:
             controller.set_gripper_target(controller.grip_open_val)
 
             jaw_q = self._get_jaw_qpos(controller)
-            if jaw_q >= controller.grip_open_val - 0.015:
+            if getattr(controller, "is_lekiwi", True):
+                opened_now = jaw_q >= controller.grip_open_val - 0.015
+            else:
+                opened_now = jaw_q <= 0.08
+            if opened_now:
                 self._open_settled_t += self.model.opt.timestep
                 if not self._jaw_opened_ok:
                     self._jaw_opened_ok = True
@@ -1027,7 +1082,7 @@ class PickController:
                 still_touching = self._has_jaw_object_contact()
                 self._place_release_ok = (
                     self._jaw_opened_ok
-                    and jaw_q >= controller.grip_open_val - 0.08
+                    and self._is_jaw_released(controller, jaw_q)
                     and not still_touching
                 )
                 if self._place_release_ok:

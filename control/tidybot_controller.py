@@ -71,8 +71,21 @@ class TidyBotController:
         self.grip_act_id = mujoco.mj_name2id(
             model, mujoco.mjtObj.mjOBJ_ACTUATOR, grip_name
         )
-        self.grip_jnt_id = int(model.actuator_trnid.item((self.grip_act_id, 0)))
-        self.grip_qpos_adr = int(model.jnt_qposadr.item(self.grip_jnt_id))
+        if model.actuator_trntype.item(self.grip_act_id) == mujoco.mjtTrn.mjTRN_TENDON:
+            self.grip_jnt_id = mujoco.mj_name2id(
+                model, mujoco.mjtObj.mjOBJ_JOINT, "right_driver_joint"
+            )
+            if self.grip_jnt_id < 0:
+                self.grip_jnt_id = mujoco.mj_name2id(
+                    model, mujoco.mjtObj.mjOBJ_JOINT, "left_driver_joint"
+                )
+        else:
+            self.grip_jnt_id = int(model.actuator_trnid.item((self.grip_act_id, 0)))
+        self.grip_qpos_adr = (
+            int(model.jnt_qposadr.item(self.grip_jnt_id))
+            if self.grip_jnt_id >= 0
+            else 0
+        )
 
         # End-effector site ("pinch" or "pinch_site")
         self.pinch_site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "pinch")
@@ -96,10 +109,6 @@ class TidyBotController:
             for a in self.arm_act_ids
         ]
 
-        # Initialize control targets
-        self.target_ctrl = data.ctrl.copy()
-        self._sync_ctrl_to_qpos()
-
         # Gripper limits & open/close polarity
         self.grip_low = float(model.actuator_ctrlrange.item((self.grip_act_id, 0)))
         self.grip_high = float(model.actuator_ctrlrange.item((self.grip_act_id, 1)))
@@ -112,6 +121,10 @@ class TidyBotController:
             self.grip_open_val = self.grip_low
             self.grip_close_val = self.grip_high
         self.grip_step = (self.grip_high - self.grip_low) * 0.01
+
+        # Initialize control targets
+        self.target_ctrl = data.ctrl.copy()
+        self._sync_ctrl_to_qpos()
 
         self.jacp = np.zeros((3, model.nv))
         self.jacr = np.zeros((3, model.nv))
@@ -130,11 +143,14 @@ class TidyBotController:
                     )
         else:
             for i in range(self.model.nu):
-                jnt_id = self.model.actuator_trnid.item((i, 0))
-                if jnt_id >= 0:
-                    self.target_ctrl.put(
-                        i, self.data.qpos.item(self.model.jnt_qposadr.item(jnt_id))
-                    )
+                if self.model.actuator_trntype.item(i) == mujoco.mjtTrn.mjTRN_JOINT:
+                    jnt_id = self.model.actuator_trnid.item((i, 0))
+                    if jnt_id >= 0:
+                        self.target_ctrl.put(
+                            i, self.data.qpos.item(self.model.jnt_qposadr.item(jnt_id))
+                        )
+                elif i == self.grip_act_id and self.grip_jnt_id >= 0:
+                    self.target_ctrl.put(i, self.grip_open_val)
 
     def get_gripper_qpos(self) -> float:
         """Returns the real gripper joint encoder angle (radians)."""

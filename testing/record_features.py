@@ -220,9 +220,9 @@ def record_02_pick_and_place() -> None:
                 break
         time.sleep(1.5)
 
-        # Step 3: Right-double-click floor_drop_pad_green (6.50, 0.85, 0.070) relative to updated lookat
-        p_pad = project_world_to_screen(6.50, 0.85, 0.070, (pick_x, pick_y, pick_z), dist_zoom, 90.0, -89.0, 45.0, rect)
-        print(f"Clicking green drop pad from lookat=({pick_x:.2f},{pick_y:.2f},{pick_z:.2f}) at", p_pad)
+        # Step 3: Right-double-click floor spot (6.50, 0.85, 0.0) relative to updated lookat
+        p_pad = project_world_to_screen(6.50, 0.85, 0.0, (pick_x, pick_y, pick_z), dist_zoom, 90.0, -89.0, 45.0, rect)
+        print(f"Clicking floor place spot from lookat=({pick_x:.2f},{pick_y:.2f},{pick_z:.2f}) at", p_pad)
         if p_pad:
             right_double_click(*p_pad)
         placed = mp.wait_for_log("Released and placed object!", timeout_s=90.0)
