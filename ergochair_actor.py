@@ -91,7 +91,11 @@ def _apply_base_spawn(model: mujoco.MjModel, data: mujoco.MjData, pose_xyyaw: tu
     mujoco.mj_forward(model, data)
 
 
-def randomize_odc3_chairs_in_spec(spec: mujoco.MjSpec, seed: int | None = None) -> int:
+def randomize_odc3_chairs_in_spec(
+    spec: mujoco.MjSpec,
+    seed: int | None = None,
+    extra_keepout: list[tuple[float, float, float]] | None = None,
+) -> int:
     """Randomizes all ODC3 `*_chair` body XY + yaw poses into collision-free open spots."""
     chair_specs = [b for b in spec.bodies if b.name.endswith("_chair")]
     if not chair_specs:
@@ -115,6 +119,8 @@ def randomize_odc3_chairs_in_spec(spec: mujoco.MjSpec, seed: int | None = None) 
         (7.07, 0.0, 0.90),   # LeKiwi spawn clearance
         (6.95, -2.0, 0.90),  # TidyBot spawn clearance
     ]
+    if extra_keepout:
+        keepout_xys.extend(extra_keepout)
     for b in range(m0.nbody):
         cur = b
         while cur > 0:
@@ -207,6 +213,7 @@ def load_combined_model(
     add_imu: bool = True,
     random_chairs: bool = False,
     chair_seed: int | None = None,
+    add_revolving_door: bool = False,
 ) -> tuple[mujoco.MjModel, tuple[float, float, float] | None]:
     """Build combined MuJoCo model with selectable robot, IMU sensors, and optional dynamic chair."""
     is_odc3 = "odc3" in os.path.basename(scene_xml_path).lower()
@@ -299,9 +306,16 @@ def load_combined_model(
                     objname="imu_site",
                 )
 
+        # Inject optional 4-wing revolving door + ODC3 corridor glass partitions before chair randomization
+        door_keepout = None
+        if add_revolving_door and is_odc3:
+            from Objective_4_Combined.revolving_door_actor import ODC3_DOOR_XY, inject_revolving_door
+            inject_revolving_door(spec, door_xy=ODC3_DOOR_XY, add_partition_walls=True)
+            door_keepout = [(ODC3_DOOR_XY[0], ODC3_DOOR_XY[1], 1.50)]
+
         # Randomize chair positions when requested (`--env odc3_random` / `--random-chairs`)
         if random_chairs and is_odc3:
-            randomize_odc3_chairs_in_spec(spec, seed=chair_seed)
+            randomize_odc3_chairs_in_spec(spec, seed=chair_seed, extra_keepout=door_keepout)
 
         # Make ALL existing ODC3 *_chair bodies movable on floor (no extra chair spawned on ODC3);
         # in Warehouse (which has no chairs), spawn Ergochair as the dynamic test chair.

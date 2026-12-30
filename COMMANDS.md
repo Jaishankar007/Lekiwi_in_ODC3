@@ -91,13 +91,29 @@ Switches live between planar 2D LiDAR + RGB-D cameras (`2d_rgbd`) and 24-ring 36
 
 ---
 
+### 8. Revolving Door Synchronized Transit (`--revolving-door` / `--mode demo_door`) *(Headless Verified)*
+Mounts a 4-wing glass revolving door (`r_drum = 0.68 m`) with partition wing-walls across the ODC3 North-East gateway `(7.00, 1.65)` so navigation passes directly through open rotating quadrants in both directions.
+
+- **Automated round-trip demo (through door to North corridor & back):**
+  ```powershell
+  .\.venv\Scripts\python.exe Objective_4_Combined\run_combined.py --env odc3 --robot 1 --mode demo_door
+  ```
+- **Interactive double-click navigation through the revolving door:**
+  ```powershell
+  .\.venv\Scripts\python.exe Objective_4_Combined\run_combined.py --env odc3 --robot 1 --revolving-door
+  ```
+- Press `0` in the MuJoCo window to pause/resume door rotation (robot stages & waits safely when stopped).
+- Optional combinations: `--rolling-door` (alias), `--door-speed 0.45`, `--planner astar`, `--lidar-mode 3d_multiring --use-ekf --use-slam`, `--env odc3_random`
+
+---
+
 ## All Tunable CLI Parameters (`run_combined.py`)
 
 | Parameter | Allowed Values / Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--env` | `odc3`, `odc3_random` | `odc3` | Workspace chair layout: proper ODC3 chairs (`odc3`) or collision-free random chairs every run (`odc3_random`). |
 | `--robot` | `1`, `lekiwi`, `2`, `tidybot`, `stanford`, `standford` | `1` (`lekiwi`) | Select robot platform: LeKiwi (`1`) or Stanford TidyBot (`2`). |
-| `--mode` | `interactive`, `explore`, `demo_dynamic`, `change_detect` | `interactive` | Run teleop/click nav/pick-place, full frontier exploration, patrolling chair demo, or 2-scan 3D change detection. |
+| `--mode` | `interactive`, `explore`, `demo_dynamic`, `demo_door`, `change_detect` | `interactive` | Run teleop/click nav/pick-place, full frontier exploration, patrolling chair demo, round-trip revolving door transit, or 2-scan 3D change detection. |
 | `--lidar-mode` | `2d_rgbd`, `3d_multiring` | `2d_rgbd` | Planar 2D LiDAR + RGB-D cameras vs 24-ring 360° 3D LiDAR (toggle live with `6`). |
 | `--planner` | `dwa`, `astar` | `dwa` | Local/global planner: EDT Costmap + Holonomic DWA (`dwa`) or Centerline A* (`astar`). |
 | `--frontier` | `bfs`, `naive_aa` | `bfs` | Exploration frontier detector: Reachable-BFS (`bfs`) or Naive Active Area (`naive_aa`). |
@@ -111,6 +127,8 @@ Switches live between planar 2D LiDAR + RGB-D cameras (`2d_rgbd`) and 24-ring 36
 | `--chair-seed` | `<int>` | `None` | Fixed RNG seed for reproducible random chair layouts (`None` = random every run). |
 | `--chair-name` | `<string>` | `None` | Initial ODC3 chair name substring to pre-select. |
 | `--auto-chair` | flag | off (`on` in `demo_dynamic`) | Auto-patrol the selected chair across the aisle. |
+| `--revolving-door` / `--rolling-door` | flag | off (`on` in `demo_door`) | Attach 4-wing revolving door + partition wing-walls across ODC3 North-East gateway `(7.00, 1.65)`. |
+| `--door-speed` | `<float>` | `0.45` | Revolving door angular velocity (`rad/s`, CCW positive). |
 | `--demo-move` | `<name>:<x>:<y>[:z]` (repeatable) | `[]` | Explicit object placement(s) between Scan 1 and Scan 2 in `--mode change_detect`. |
 | `--manual-change` | flag | off | Pause after Scan 1 in `change_detect` for manual dragging/moves instead of auto-randomizing. |
 | `--random-seed` | `<int>` | `None` | Fixed RNG seed for post-Scan-1 random prop moves in `--mode change_detect`. |
@@ -135,6 +153,7 @@ Switches live between planar 2D LiDAR + RGB-D cameras (`2d_rgbd`) and 24-ring 36
 | **`Backspace`** | Reset robot pose |
 | **`6`** | Live toggle sensor suite (`2d_rgbd` ↔ `3d_multiring`) |
 | **`7`** or **`Ctrl + Right Double-Click`** | Select nearest / clicked ODC3 chair |
+| **`0`** | Pause / resume revolving door spin (when `--revolving-door` / `--mode demo_door` is active) |
 | **`Y`/`H`**, **`U`/`J`**, **`,`/`.`**, **`I`** | Move selected chair (`+X/-X`, `+Y/-Y`), rotate, or toggle auto-patrol |
 | **`L`** / **`V`** / **`K`** | Toggle LiDAR / LiDAR dots / Obstacle avoidance |
 | **`P`** / **`8`** / **`9`** | Toggle 2D occupancy map / Base RGB-D window / Wrist RGB-D window |

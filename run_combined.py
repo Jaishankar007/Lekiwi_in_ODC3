@@ -46,6 +46,11 @@ from Objective_4_Combined.ergochair_actor import (
 )
 from Objective_4_Combined.grid_slam import GridSLAM
 from Objective_4_Combined.mcl_localizer import ParticleLocalizer
+from Objective_4_Combined.revolving_door_actor import (
+    DOOR_DEFAULT_SPEED,
+    ODC3_DOOR_XY,
+    RevolvingDoorController,
+)
 from Objective_4_Combined.sensor_suite import UnifiedSensorSuite
 from Objective_4_Combined.state_estimator import BaseStateEstimator
 
@@ -159,7 +164,7 @@ def save_exploration_outputs(
         print(f"[Map] Saved separate sensor PNGs: '{stem}_lidar.png' & '{stem}_depth.png'")
 
 
-def _print_controls(lidar_mode: str, planner: str, has_chair: bool) -> None:
+def _print_controls(lidar_mode: str, planner: str, has_chair: bool, has_door: bool = False) -> None:
     print("\n================ Objective 4 Combined ================")
     print(f"Sensor Mode : {lidar_mode}  (Press '6' in viewer to toggle 2d_rgbd <-> 3d_multiring)")
     print(f"Nav Planner : {planner}")
@@ -168,6 +173,8 @@ def _print_controls(lidar_mode: str, planner: str, has_chair: bool) -> None:
     if has_chair:
         print("Select Chair: Ctrl + right-double-click any ODC3 chair, OR press '7' to cycle nearest chairs")
         print("Move Chair  : Y/H (+X/-X), U/J (+Y/-Y), ,/. (rotate), I (toggle auto-patrol)")
+    if has_door:
+        print(f"Revolving Dr: {ODC3_DOOR_XY} | Double-click across door to transit | Key '0' pauses/resumes spin")
     print("Standard    : Arrows (drive), W/S/A/D/R/F (arm), O/C (grip), L/V/K/P/8/9")
     print("======================================================\n")
 
@@ -193,6 +200,7 @@ def run_simulation(args) -> None:
     add_chair = args.dynamic_chair or (args.mode == "demo_dynamic") or has_odc3_chairs
     auto_chair = args.auto_chair or (args.mode == "demo_dynamic")
     use_random_chairs = config.RANDOM_CHAIRS or bool(getattr(args, "random_chairs", False))
+    use_revolving_door = bool(getattr(args, "revolving_door", False) or (args.mode == "demo_door"))
 
     try:
         model, spawn_override = load_combined_model(
@@ -203,6 +211,7 @@ def run_simulation(args) -> None:
             add_imu=True,
             random_chairs=use_random_chairs,
             chair_seed=getattr(args, "chair_seed", None),
+            add_revolving_door=use_revolving_door,
         )
         data = mujoco.MjData(model)
         controller = TidyBotController(model, data)
@@ -259,6 +268,14 @@ def run_simulation(args) -> None:
         chair_ctrl = DynamicChairController(
             model, data, auto_patrol=auto_chair, patrol_span_y=chair_patrol_span, initial_chair_name=args.chair_name
         )
+        door_ctrl = RevolvingDoorController(
+            model,
+            data,
+            door_xy=ODC3_DOOR_XY,
+            speed=float(getattr(args, "door_speed", DOOR_DEFAULT_SPEED)),
+        ) if use_revolving_door else None
+        if door_ctrl is not None and door_ctrl.enabled:
+            navigator.sync_door_zones(door_ctrl.get_door_zones(), door_ctrl.get_door_omegas())
 
         explorer = None
         if args.mode == "explore":
@@ -275,7 +292,7 @@ def run_simulation(args) -> None:
         kb = KeyboardHandler() if show_viewer else None
         if visualizer is not None and kb is not None:
             kb.start()
-            _print_controls(sensors.mode, args.planner, chair_ctrl.enabled)
+            _print_controls(sensors.mode, args.planner, chair_ctrl.enabled, has_door=bool(door_ctrl and door_ctrl.enabled))
             # On heavy scenes like ODC3, default extra OpenCV feeds off (toggle live with 8 / 9 / P)
             visualizer.show_base_cam = False
             visualizer.show_wrist_cam = False
@@ -288,6 +305,10 @@ def run_simulation(args) -> None:
             goal_xy = (2.0, -2.0) if "odc3" in args.env else (2.2, y0)
             navigator.set_goal(goal_xy[0], goal_xy[1], grid_map=grid_map)
             print(f"[DemoDynamic] Autonomous goal -> ({goal_xy[0]:.2f}, {goal_xy[1]:.2f}) while chair patrols!")
+
+        demo_door_legs = [(5.20, 1.95), (7.075, 0.25)]
+        demo_door_stage = 0 if args.mode == "demo_door" else -1
+        demo_door_wait_step = 50
 
         step_count = 0
         latest_lidar_pkt: dict = {"mode": sensors.mode, "ranges_2d": None, "local_points_3d": None, "world_points_3d": None}
@@ -325,8 +346,17 @@ def run_simulation(args) -> None:
         def _step_once() -> bool:
             nonlocal step_count, latest_lidar_pkt, latest_depth_occ, latest_depth_free, latest_wrist_occ, latest_wrist_free
             nonlocal prev_ekf_pose, key6_was_down, done_explore, mcl
+            nonlocal demo_door_stage, demo_door_wait_step
 
             pressed = kb.pressed_keys if kb is not None else set()
+
+            if demo_door_stage >= 0 and demo_door_stage < len(demo_door_legs):
+                if not navigator.active and step_count >= demo_door_wait_step:
+                    gx_d, gy_d = demo_door_legs[demo_door_stage]
+                    navigator.set_goal(gx_d, gy_d, grid_map=grid_map)
+                    print(f"[DemoDoor] Leg {demo_door_stage + 1}/{len(demo_door_legs)} -> ({gx_d:.2f}, {gy_d:.2f})")
+                    demo_door_stage += 1
+                    demo_door_wait_step = step_count + 150
 
             # Runtime toggle key '6' -> switch 2d_rgbd <-> 3d_multiring
             k6 = "6" in pressed
@@ -353,6 +383,10 @@ def run_simulation(args) -> None:
                     elif kind == "move":
                         if pick_controller.active:
                             pick_controller.cancel("floor goal selected")
+                        if demo_door_stage >= 0:
+                            demo_door_stage = len(demo_door_legs)
+                        if door_ctrl is not None:
+                            door_ctrl.reset()
                         navigator.set_goal(float(payload[0]), float(payload[1]), grid_map=grid_map)
 
             if explorer is not None:
@@ -376,6 +410,19 @@ def run_simulation(args) -> None:
                 controller.target_ctrl[:] = controller.target_ctrl
                 data.ctrl[:] = controller.target_ctrl
             else:
+                door_pass_vel = None
+                if door_ctrl is not None and door_ctrl.enabled:
+                    if navigator.active and navigator.goal_xy is not None:
+                        rx_d, ry_d, ryaw_d = controller.get_base_xy_yaw()
+                        door_pass_vel = door_ctrl.compute_pass_command(
+                            rx_d,
+                            ry_d,
+                            ryaw_d,
+                            (float(navigator.goal_xy[0]), float(navigator.goal_xy[1])),
+                            waypoints=navigator.waypoints,
+                        )
+                    else:
+                        door_ctrl.reset()
                 controller.update(
                     pressed,
                     navigator=navigator,
@@ -383,10 +430,13 @@ def run_simulation(args) -> None:
                     avoid_enabled=(visualizer.obs_avoid_enabled if visualizer is not None else True),
                     grid_map=grid_map,
                     pick_controller=pick_controller,
+                    base_vel_override=door_pass_vel,
                 )
 
             rx_now, ry_now, _ = controller.get_base_xy_yaw()
             chair_ctrl.update(pressed, controller.target_ctrl, robot_xy=(rx_now, ry_now))
+            if door_ctrl is not None and door_ctrl.enabled:
+                door_ctrl.step_actuators(pressed, controller.target_ctrl)
             mujoco.mj_step(model, data)
             step_count += 1
 
@@ -410,6 +460,8 @@ def run_simulation(args) -> None:
                     z_col = np.full((len(latest_depth_occ), 1), 0.25, dtype=np.float64)
                     obs_chunks.append(np.hstack([latest_depth_occ, z_col]))
                 navigator.update_live_obstacles(np.vstack(obs_chunks) if obs_chunks else None)
+                if door_ctrl is not None and door_ctrl.enabled:
+                    navigator.update_door_omegas(door_ctrl.get_door_omegas())
 
                 # Choose pose source: SLAM/EKF when enabled, else ground-truth controller pose
                 using_est = False
@@ -618,6 +670,9 @@ def run_simulation(args) -> None:
                     if args.mode == "demo_dynamic" and not navigator.active and step_count > 100:
                         print(f"[DemoDynamic] Reached target safely around dynamic chair in {step_count} steps!")
                         break
+                    if args.mode == "demo_door" and demo_door_stage >= len(demo_door_legs) and not navigator.active:
+                        print(f"[DemoDoor] Completed round-trip transit through Revolving Door in {step_count} steps!")
+                        break
         finally:
             if kb is not None:
                 kb.stop()
@@ -649,9 +704,11 @@ def main() -> None:
     parser.add_argument(
         "--mode",
         default="interactive",
-        choices=["interactive", "explore", "demo_dynamic", "change_detect"],
+        choices=["interactive", "explore", "demo_dynamic", "demo_door", "change_detect"],
         help="Workflow mode",
     )
+    parser.add_argument("--revolving-door", "--rolling-door", dest="revolving_door", action="store_true", help="Attach 4-wing revolving door across ODC3 NE gateway")
+    parser.add_argument("--door-speed", type=float, default=DOOR_DEFAULT_SPEED, help="Revolving door angular velocity (rad/s)")
     parser.add_argument("--use-ekf", action="store_true", help="Enable 5-state EKF + IMU pose estimation")
     parser.add_argument("--use-slam", action="store_true", help="Enable correlative scan-matching GridSLAM")
     parser.add_argument("--use-mcl", action="store_true", help="Enable Particle Filter MCL")

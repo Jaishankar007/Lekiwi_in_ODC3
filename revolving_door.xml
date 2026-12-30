@@ -1,0 +1,104 @@
+<mujoco model="revolving_door_4wing">
+  <compiler angle="radian"/>
+
+  <asset>
+    <material name="revdoor_glass" rgba="0.55 0.78 0.92 0.42" specular="0.9" shininess="0.9"/>
+    <material name="revdoor_drum_glass" rgba="0.45 0.65 0.78 0.35" specular="0.85" shininess="0.85"/>
+    <material name="revdoor_frame" rgba="0.22 0.25 0.29 1.0" specular="0.6" shininess="0.5"/>
+    <material name="revdoor_accent" rgba="0.16 0.52 0.88 1.0" specular="0.7" shininess="0.6"/>
+  </asset>
+
+  <worldbody>
+    <!-- Curved glass drum enclosure on West & East sides (r = 0.68m, wide North/South entry portals) -->
+    <body name="drum" pos="0 0 0">
+      <!-- Center spindle (r = 0.052m, h = 1.48m) -->
+      <geom name="spindle" type="cylinder" size="0.052 0.74" pos="0 0 0.74"
+            material="revdoor_frame" condim="3" friction="0.5 0.02 0.005" mass="5.0"/>
+      <geom name="spindle_cap" type="cylinder" size="0.072 0.03" pos="0 0 1.48"
+            material="revdoor_accent" contype="0" conaffinity="0" mass="0"/>
+
+      <!-- East curved drum arc (-24 deg .. +24 deg at r = 0.68m) -->
+      <body name="drum_east_seg0" pos="0.654 -0.187 0.74" euler="0 0 -0.27925">
+        <geom type="box" size="0.008 0.100 0.74" material="revdoor_drum_glass" condim="3"/>
+      </body>
+      <body name="drum_east_seg1" pos="0.680 0.000 0.74" euler="0 0 0">
+        <geom type="box" size="0.008 0.100 0.74" material="revdoor_drum_glass" condim="3"/>
+      </body>
+      <body name="drum_east_seg2" pos="0.654 0.187 0.74" euler="0 0 0.27925">
+        <geom type="box" size="0.008 0.100 0.74" material="revdoor_drum_glass" condim="3"/>
+      </body>
+      <geom name="drum_east_post_s" type="cylinder" size="0.015 0.74" pos="0.621 -0.277 0.74"
+            material="revdoor_frame" condim="3"/>
+      <geom name="drum_east_post_n" type="cylinder" size="0.015 0.74" pos="0.621 0.277 0.74"
+            material="revdoor_frame" condim="3"/>
+
+      <!-- West curved drum arc (156 deg .. 204 deg at r = 0.68m) -->
+      <body name="drum_west_seg0" pos="-0.654 0.187 0.74" euler="0 0 2.86234">
+        <geom type="box" size="0.008 0.100 0.74" material="revdoor_drum_glass" condim="3"/>
+      </body>
+      <body name="drum_west_seg1" pos="-0.680 0.000 0.74" euler="0 0 3.14159">
+        <geom type="box" size="0.008 0.100 0.74" material="revdoor_drum_glass" condim="3"/>
+      </body>
+      <body name="drum_west_seg2" pos="-0.654 -0.187 0.74" euler="0 0 -2.86234">
+        <geom type="box" size="0.008 0.100 0.74" material="revdoor_drum_glass" condim="3"/>
+      </body>
+      <geom name="drum_west_post_n" type="cylinder" size="0.015 0.74" pos="-0.621 0.277 0.74"
+            material="revdoor_frame" condim="3"/>
+      <geom name="drum_west_post_s" type="cylinder" size="0.015 0.74" pos="-0.621 -0.277 0.74"
+            material="revdoor_frame" condim="3"/>
+
+      <!-- Overhead ring cross-frame (visual only, non-colliding) -->
+      <body name="drum_top_0" pos="0 0 1.48" euler="0 0 0">
+        <geom type="box" size="0.68 0.02 0.02" material="revdoor_frame" contype="0" conaffinity="0" mass="0"/>
+      </body>
+      <body name="drum_top_1" pos="0 0 1.48" euler="0 0 1.5707963">
+        <geom type="box" size="0.68 0.02 0.02" material="revdoor_frame" contype="0" conaffinity="0" mass="0"/>
+      </body>
+
+      <!-- Rotating 4-wing assembly (wings span r = 0.075m .. 0.645m) -->
+      <body name="rotor" pos="0 0 0.72">
+        <joint name="door_hinge" type="hinge" axis="0 0 1" damping="4.0" armature="0.2"/>
+
+        <body name="wing_0" euler="0 0 0">
+          <geom type="box" size="0.285 0.013 0.70" pos="0.360 0 0" material="revdoor_glass"
+                mass="1.5" condim="3" friction="0.4 0.02 0.005"/>
+          <geom type="box" size="0.285 0.015 0.03" pos="0.360 0 -0.67" material="revdoor_frame"
+                contype="0" conaffinity="0" mass="0"/>
+          <geom type="box" size="0.011 0.015 0.70" pos="0.635 0 0" material="revdoor_accent"
+                contype="0" conaffinity="0" mass="0"/>
+        </body>
+
+        <body name="wing_1" euler="0 0 1.5707963">
+          <geom type="box" size="0.285 0.013 0.70" pos="0.360 0 0" material="revdoor_glass"
+                mass="1.5" condim="3" friction="0.4 0.02 0.005"/>
+          <geom type="box" size="0.285 0.015 0.03" pos="0.360 0 -0.67" material="revdoor_frame"
+                contype="0" conaffinity="0" mass="0"/>
+          <geom type="box" size="0.011 0.015 0.70" pos="0.635 0 0" material="revdoor_accent"
+                contype="0" conaffinity="0" mass="0"/>
+        </body>
+
+        <body name="wing_2" euler="0 0 3.1415926">
+          <geom type="box" size="0.285 0.013 0.70" pos="0.360 0 0" material="revdoor_glass"
+                mass="1.5" condim="3" friction="0.4 0.02 0.005"/>
+          <geom type="box" size="0.285 0.015 0.03" pos="0.360 0 -0.67" material="revdoor_frame"
+                contype="0" conaffinity="0" mass="0"/>
+          <geom type="box" size="0.011 0.015 0.70" pos="0.635 0 0" material="revdoor_accent"
+                contype="0" conaffinity="0" mass="0"/>
+        </body>
+
+        <body name="wing_3" euler="0 0 -1.5707963">
+          <geom type="box" size="0.285 0.013 0.70" pos="0.360 0 0" material="revdoor_glass"
+                mass="1.5" condim="3" friction="0.4 0.02 0.005"/>
+          <geom type="box" size="0.285 0.015 0.03" pos="0.360 0 -0.67" material="revdoor_frame"
+                contype="0" conaffinity="0" mass="0"/>
+          <geom type="box" size="0.011 0.015 0.70" pos="0.635 0 0" material="revdoor_accent"
+                contype="0" conaffinity="0" mass="0"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <velocity name="door_vel" joint="door_hinge" kv="5000" ctrllimited="true" ctrlrange="-2 2"/>
+  </actuator>
+</mujoco>

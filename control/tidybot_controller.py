@@ -284,6 +284,7 @@ class TidyBotController:
         avoid_enabled: bool = True,
         grid_map=None,
         pick_controller=None,
+        base_vel_override: tuple[float, float, float] | None = None,
     ):
         dt = self.model.opt.timestep
 
@@ -312,8 +313,10 @@ class TidyBotController:
         if pick_controller is not None and pick_controller.active:
             pick_controller.update(self, navigator, grid_map)
 
-        # A. Omnidirectional Base Driving (Autonomous Goal-Seeking OR Manual Teleop)
-        if navigator is not None and navigator.active:
+        # A. Omnidirectional Base Driving (Door Override / Autonomous Goal-Seeking / Manual Teleop)
+        if base_vel_override is not None and not any(k in pressed_keys for k in manual_base_keys):
+            vx_local, vy_local, wz = base_vel_override
+        elif navigator is not None and navigator.active:
             curr_x, curr_y, curr_yaw = self.get_base_xy_yaw()
             vx_local, vy_local, wz = navigator.compute_velocity(
                 curr_x,

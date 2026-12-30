@@ -28,6 +28,7 @@ class AutonomousNavigator:
         self.is_rotating_in_place: bool = False
         self._used_tight_infl: bool = False
         self._last_failed_plan_t: float = 0.0
+        self.door_zones: list[tuple[float, float, float]] = []
 
         # Only pivot in place if target is behind the robot (> 50 deg) OR if A* cannot find a path
         self.behind_start_tol = np.deg2rad(50.0)
@@ -171,17 +172,31 @@ class AutonomousNavigator:
             return [goal_xy], False
 
         free_for_dt = (grid_map.grid != grid_map.OCCUPIED).astype(np.uint8)
+        infl_std = grid_map.get_inflated_grid()
+        if self.door_zones:
+            from Objective_4_Combined.revolving_door_actor import apply_door_costmap_mask
+            occ_cleared = (grid_map.grid == grid_map.OCCUPIED).copy()
+            apply_door_costmap_mask(occ_cleared, None, grid_map, self.door_zones)
+            r_cells = 2
+            k_sz = 2 * r_cells + 1
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_sz, k_sz))
+            infl_std = cv2.dilate(occ_cleared.astype(np.uint8), kernel)
+            free_for_dt = (~occ_cleared).astype(np.uint8)
         dist_cells = cv2.distanceTransform(free_for_dt, cv2.DIST_L2, 5)
 
         wps, ok = self._run_astar_on_inflated(
-            sx, sy, gx, gy, grid_map, goal_xy, grid_map.get_inflated_grid(), dist_cells
+            sx, sy, gx, gy, grid_map, goal_xy, infl_std, dist_cells
         )
         if ok:
             self._used_tight_infl = False
             return wps, True
 
+        tight_infl = self._tight_inflated_grid(grid_map)
+        if self.door_zones:
+            tight_k = 2 * (2 if float(config.MAP_ROBOT_RADIUS_M) > 0.24 else 1) + 1
+            tight_infl = cv2.dilate(occ_cleared.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tight_k, tight_k)))
         wps_tight, ok_tight = self._run_astar_on_inflated(
-            sx, sy, gx, gy, grid_map, goal_xy, self._tight_inflated_grid(grid_map), dist_cells
+            sx, sy, gx, gy, grid_map, goal_xy, tight_infl, dist_cells
         )
         self._used_tight_infl = ok_tight
         return wps_tight, ok_tight

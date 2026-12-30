@@ -76,6 +76,8 @@ class CombinedNavigator:
         self.dist_static: np.ndarray | None = None
         self.dist_combined: np.ndarray | None = None
         self.unknown_mask: np.ndarray | None = None
+        self.door_zones: list[tuple[float, float, float]] = []
+        self.door_omegas: list[float] = []
 
         # Precompute DWA candidate velocities (vx, vy, wz)
         max_v = float(config.BASE_LIN_SPEED)
@@ -89,6 +91,23 @@ class CombinedNavigator:
         self._base_cands = cands[np.hypot(cands[:, 0], cands[:, 1]) <= max_v + 1e-6]
         self._roll_steps = 8
         self._roll_dt = 0.125  # 1.0s horizon
+
+    def sync_door_zones(
+        self,
+        door_zones: list[tuple[float, float, float]] | None,
+        door_omegas: list[float] | None = None,
+    ) -> None:
+        self.door_zones = list(door_zones) if door_zones else []
+        self._astar_fallback.door_zones = self.door_zones
+        if door_omegas is not None:
+            self.door_omegas = [float(w) for w in door_omegas]
+        else:
+            self.door_omegas = [0.0] * len(self.door_zones)
+        self._costmap_dirty = True
+
+    def update_door_omegas(self, door_omegas: list[float] | None) -> None:
+        if door_omegas is not None:
+            self.door_omegas = [float(w) for w in door_omegas]
 
     def update_live_obstacles(self, obs_pts_w: np.ndarray | None) -> None:
         if obs_pts_w is None or len(obs_pts_w) == 0:
@@ -143,6 +162,12 @@ class CombinedNavigator:
 
         static_occ = grid_map.grid == grid_map.OCCUPIED
         self.unknown_mask = grid_map.grid == grid_map.UNKNOWN
+        if self.door_zones:
+            from Objective_4_Combined.revolving_door_actor import apply_door_costmap_mask
+            static_occ = static_occ.copy()
+            self.unknown_mask = self.unknown_mask.copy()
+            apply_door_costmap_mask(static_occ, self.unknown_mask, grid_map, self.door_zones)
+
         if np.any(static_occ):
             self.dist_static = distance_transform_edt(~static_occ).astype(np.float32) * res
         else:
@@ -150,6 +175,11 @@ class CombinedNavigator:
 
         self.dist_combined = self.dist_static.copy()
         pts = self.latest_obs_pts_w
+        if self.door_zones and len(pts) > 0:
+            keep = np.ones(len(pts), dtype=bool)
+            for dcx, dcy, _ in self.door_zones:
+                keep &= ((pts[:, 0] - dcx) ** 2 + (pts[:, 1] - dcy) ** 2) > (0.65 ** 2)
+            pts = pts[keep]
         if len(pts) == 0:
             return
 
@@ -248,7 +278,22 @@ class CombinedNavigator:
 
         res = self._res
         r_rob, r_inf, w_inf = self.robot_radius, self.inflation_radius, self.inflation_weight
-        dist = self.dist_combined
+        dist = self.dist_combined.copy() if self.door_zones else self.dist_combined
+        if self.door_zones:
+            for (dcx, dcy, dr), omega in zip(self.door_zones, self.door_omegas):
+                if abs(omega) <= 0.05 or (start_xy[1] - dcy) * (goal_xy[1] - dcy) >= 0.0:
+                    continue
+                dir_y = 1.0 if goal_xy[1] > dcy else -1.0
+                side = 1.0 if (omega * dir_y) >= 0.0 else -1.0
+                gx0, gy0 = grid_map.world_to_grid(dcx - dr, dcy - 0.45)
+                gx1, gy1 = grid_map.world_to_grid(dcx + dr, dcy + 0.45)
+                gxm, _ = grid_map.world_to_grid(dcx, dcy)
+                x0, x1 = max(0, gx0), min(self._dim, gx1 + 1)
+                y0, y1 = max(0, gy0), min(self._dim, gy1 + 1)
+                if side > 0.0 and x0 < min(self._dim, gxm + 1) and y0 < y1:
+                    dist[y0:y1, x0:min(self._dim, gxm + 1)] = 0.0
+                elif side < 0.0 and max(0, gxm) < x1 and y0 < y1:
+                    dist[y0:y1, max(0, gxm):x1] = 0.0
         blocked = dist <= r_rob
         # Clear 3x3 around robot start so slight jitter doesn't deadlock
         y0s, y1s = max(0, start[1] - 1), min(self._dim, start[1] + 2)
@@ -385,11 +430,21 @@ class CombinedNavigator:
             self.status_msg = "goal reached"
             return 0.0, 0.0, 0.0
 
-        # Seamless transition to precision docking near Pick/Place or Depth viewpoints
+        # Seamless transition to precision docking near Pick/Place or Depth viewpoints,
+        # or crisp proportional settling inside 14cm for yaw-free floor goals (avoids discrete DWA orbit at 5-7cm)
         dock_radius = max(float(config.DOCK_ENGAGE_RADIUS), 0.32)
         if self.goal_yaw is not None and dist_to_final <= dock_radius and len(self.waypoints) <= 3:
             self.status_msg = "precision dock"
             return self._fine_dock(curr_x, curr_y, curr_yaw, goal_tuple, yaw_err, ranges_2d, avoid_enabled)
+        if self.goal_yaw is None and dist_to_final <= 0.14 and len(self.waypoints) <= 3:
+            c, s = math.cos(-curr_yaw), math.sin(-curr_yaw)
+            dx_w, dy_w = goal_tuple[0] - curr_x, goal_tuple[1] - curr_y
+            gx_l = dx_w * c - dy_w * s
+            gy_l = dx_w * s + dy_w * c
+            vx_cmd = float(np.clip(2.4 * gx_l, -0.22, 0.22))
+            vy_cmd = float(np.clip(2.4 * gy_l, -0.22, 0.22))
+            self.status_msg = "final settle"
+            return vx_cmd, vy_cmd, 0.0
 
         if self._tight_mode:
             self._astar_fallback.active = self.active
