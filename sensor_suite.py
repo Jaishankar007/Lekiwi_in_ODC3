@@ -1,6 +1,6 @@
 """Toggleable multi-modal sensor suite for Objective 4 Combined:
 - Mode '2d_rgbd': Physical 2D planar LiDAR (Lidar2D) + Base & Wrist RGB-D cameras
-- Mode '3d_multiring': Jaishankar-style 24-ring 360-deg LiDAR (clamped to robot Z clearance)
+- Mode '3d_multiring': 8-ring 360-deg 3D LiDAR fitted inside ODC3 wall height
 Supports seamless live toggling via `toggle_mode()` while keeping Wrist RGB-D available for PickController.
 """
 
@@ -25,10 +25,10 @@ class LidarMultiRing3D:
         exclude_body_id: int,
         cols: int = 180,
         rows: int = 8,
-        phi_range: tuple[float, float] = (-0.25, 0.55),
-        max_range: float = 12.0,
+        phi_range: tuple[float, float] = (-0.20, 0.14),
+        max_range: float = 10.0,
         min_z: float = 0.03,
-        max_z: float = 0.55,
+        max_z: float = 0.45,
     ) -> None:
         self.model = model
         self.site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, config.LIDAR_SITE_NAME)
@@ -77,11 +77,18 @@ class LidarMultiRing3D:
 
         hit = (self.raw_dist > config.LIDAR_MIN_RANGE) & (self.raw_dist < (self.max_range - 1e-2))
         own = (self.geomid >= 0) & self.own_geom[np.clip(self.geomid, 0, len(self.own_geom) - 1)]
+        # A ray hitting the robot itself before reaching environment geometry is blind/occluded
+        self_blocked = (self.raw_dist < (self.max_range - 1e-2)) & own
         pts_w = pnt.ravel() + vec.reshape(-1, 3) * self.raw_dist[:, None]
         # Respect robot height clearance (never false-block on ceilings or high shelves above robot)
         valid = hit & (~own) & (pts_w[:, 2] >= self.min_z) & (pts_w[:, 2] <= self.max_z)
 
-        ranges_2d = np.where(valid, self.raw_dist, np.inf).reshape(self.rows, self.cols).min(axis=0)
+        valid_2d = valid.reshape(self.rows, self.cols)
+        has_valid = np.any(valid_2d, axis=0)
+        col_occluded = np.any(self_blocked.reshape(self.rows, self.cols), axis=0)
+        ranges_2d = np.where(valid_2d, self.raw_dist.reshape(self.rows, self.cols), np.inf).min(axis=0)
+        ranges_2d = np.where((~has_valid) & col_occluded, np.nan, ranges_2d)
+
         world_pts = pts_w[valid]
         local_pts = (world_pts - pnt.ravel()) @ rot if len(world_pts) > 0 else np.empty((0, 3), dtype=np.float64)
         return ranges_2d, local_pts, world_pts
@@ -97,7 +104,7 @@ class UnifiedSensorSuite:
         model: mujoco.MjModel,
         exclude_body_id: int,
         initial_mode: str = "2d_rgbd",
-        multiring_max_z: float = 0.55,
+        multiring_max_z: float = 0.45,
     ) -> None:
         if initial_mode not in self.MODES:
             raise ValueError(f"Unknown lidar mode '{initial_mode}'. Valid: {self.MODES}")

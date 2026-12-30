@@ -45,9 +45,7 @@ Runs Scan 1 (`LIDAR + Depth` 3D colored point cloud), repositions floor props ra
 
 ---
 
-## Remaining Features to Test / Verify
-
-### 4. Autonomous Navigation & Obstacle Avoidance
+### 4. Autonomous Navigation & Obstacle Avoidance *(Verified)*
 Drives autonomously using the dual-layer EDT costmap + Holonomic DWA (`dwa`) or Centerline A* (`astar`) while avoiding moving ODC3 chairs.
 
 ```powershell
@@ -58,18 +56,7 @@ Drives autonomously using the dual-layer EDT costmap + Holonomic DWA (`dwa`) or 
 
 ---
 
-### 5. Real-Time Dual-Sensor Mapping (`2d_rgbd` ↔ `3d_multiring` + EKF / GridSLAM / MCL)
-Switches live between planar 2D LiDAR + RGB-D cameras (`2d_rgbd`) and 24-ring 360° 3D LiDAR (`3d_multiring`), with optional EKF + IMU, Correlative Scan-Matching GridSLAM, and Particle Filter MCL localization.
-
-```powershell
-.\.venv\Scripts\python.exe Objective_4_Combined\run_combined.py --env odc3 --robot 1 --lidar-mode 2d_rgbd --use-ekf --use-slam
-```
-- Press `6` in the MuJoCo window to toggle `2d_rgbd` ↔ `3d_multiring` live.
-- Optional combinations: `--lidar-mode 3d_multiring`, `--use-mcl`, `--mcl-map <path.npz>`
-
----
-
-### 6. Multi-Robot Support (Robot 1 LeKiwi + Robot 2 Stanford TidyBot)
+### 5. Multi-Robot Support (Robot 1 LeKiwi + Robot 2 Stanford TidyBot) *(Verified)*
 Switches seamlessly between LeKiwi (`1` / `lekiwi`) and Stanford TidyBot (`2` / `tidybot`), automatically adjusting base kinematics, collision radius, Z-clearance, and Wrist Depth exploration.
 
 ```powershell
@@ -79,7 +66,7 @@ Switches seamlessly between LeKiwi (`1` / `lekiwi`) and Stanford TidyBot (`2` / 
 
 ---
 
-### 7. Interactive Teleoperation & Simulation Workspaces *(Workspaces Verified; Display Teleop Pending QA)*
+### 6. Interactive Teleoperation & Simulation Workspaces *(Verified)*
 Switch between proper ODC3 chair positions (`odc3`) and freshly randomized collision-free ODC3 chair positions on every launch (`odc3_random`), with full keyboard teleoperation.
 
 - **ODC3 with proper chair positions:**
@@ -90,6 +77,17 @@ Switch between proper ODC3 chair positions (`odc3`) and freshly randomized colli
   ```powershell
   .\.venv\Scripts\python.exe Objective_4_Combined\run_combined.py --env odc3_random --robot 1
   ```
+
+---
+
+### 7. Real-Time Dual-Sensor Mapping (`2d_rgbd` ↔ `3d_multiring` + EKF / GridSLAM / MCL) *(Verified)*
+Switches live between planar 2D LiDAR + RGB-D cameras (`2d_rgbd`) and 24-ring 360° 3D LiDAR (`3d_multiring`), with optional EKF + IMU, Correlative Scan-Matching GridSLAM, and Particle Filter MCL localization.
+
+```powershell
+.\.venv\Scripts\python.exe Objective_4_Combined\run_combined.py --env odc3 --robot 1 --lidar-mode 2d_rgbd --use-ekf --use-slam
+```
+- Press `6` in the MuJoCo window to toggle `2d_rgbd` ↔ `3d_multiring` live.
+- Optional combinations: `--lidar-mode 3d_multiring`, `--use-mcl`, `--mcl-map <path.npz>`
 
 ---
 

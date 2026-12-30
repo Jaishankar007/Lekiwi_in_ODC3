@@ -66,11 +66,11 @@ class GridSLAM:
 
         self.occ_thresh_log = 0.4
         self.match_sigma = 1.2
-        self.prior_weight = 12.0
+        self.prior_weight = 4.0
         self.R_slam = np.diag([0.04 ** 2, 0.04 ** 2, 0.04 ** 2])
 
-        self._coarse_dx = np.arange(-0.16, 0.161, 0.04, dtype=np.float64)
-        self._coarse_dy = np.arange(-0.16, 0.161, 0.04, dtype=np.float64)
+        self._coarse_dx = np.arange(-0.28, 0.281, 0.04, dtype=np.float64)
+        self._coarse_dy = np.arange(-0.28, 0.281, 0.04, dtype=np.float64)
         self._coarse_dyaw = np.deg2rad(np.arange(-6.0, 6.5, 1.5))
 
         self._fine_dx = np.arange(-0.03, 0.031, 0.015, dtype=np.float64)

@@ -68,9 +68,15 @@ class AutonomousNavigator:
 
     @staticmethod
     def _tight_inflated_grid(grid_map) -> np.ndarray:
-        """1-cell (0.10m) obstacle inflation used only as escape/narrow-bay fallback."""
+        """
+        Tight obstacle inflation fallback when pinched:
+        - 1-cell (0.10m) for compact LeKiwi (`MAP_ROBOT_RADIUS_M <= 0.24m`)
+        - 2-cell (0.20m) for wider TidyBot (`MAP_ROBOT_RADIUS_M > 0.24m`) so chassis clears desks/chairs.
+        """
         occ_binary = (grid_map.grid == grid_map.OCCUPIED).astype(np.uint8)
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        r_cells = 2 if float(config.MAP_ROBOT_RADIUS_M) > 0.24 else 1
+        k = 2 * r_cells + 1
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
         return cv2.dilate(occ_binary, kernel)
 
     def _run_astar_on_inflated(

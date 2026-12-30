@@ -84,18 +84,28 @@ class BaseStateEstimator:
         self._last_true_yaw = pose0[2]
 
     def read_odom(self) -> tuple[float, float, float]:
-        """Read noisy robot-local twist (vx, vy, wz) from wheel encoders / joint velocities."""
+        """Read noisy robot-local twist (vx, vy, wz) from encoders, guarded against free-spinning wheel slip."""
+        vx_true, vy_true, wz_true = 0.0, 0.0, 0.0
+        has_planar = self.dof_x >= 0 and self.dof_y >= 0 and self.dof_th >= 0
+        if has_planar:
+            vx_w = float(self.d.qvel[self.dof_x])
+            vy_w = float(self.d.qvel[self.dof_y])
+            wz_true = float(self.d.qvel[self.dof_th])
+            _, _, h = self.ctrl.get_base_xy_yaw()
+            c, s = math.cos(h), math.sin(h)
+            vx_true = c * vx_w + s * vy_w
+            vy_true = -s * vx_w + c * vy_w
+
         if self.is_lekiwi and self.wheel_fk_mat is not None:
             w_vel = np.array([float(self.d.qvel[i]) for i in self.wheel_dofs], dtype=np.float64)
             vx_r, vy_r, wz = [float(v) for v in (self.wheel_fk_mat @ w_vel)]
-        elif self.dof_x >= 0 and self.dof_y >= 0 and self.dof_th >= 0:
-            vx_w = float(self.d.qvel[self.dof_x])
-            vy_w = float(self.d.qvel[self.dof_y])
-            wz = float(self.d.qvel[self.dof_th])
-            _, _, h = self.ctrl.get_base_xy_yaw()
-            c, s = math.cos(h), math.sin(h)
-            vx_r = c * vx_w + s * vy_w
-            vy_r = -s * vx_w + c * vy_w
+            # When wheels spin against a chair/wall while chassis stalls, prevent phantom drift
+            if has_planar and (
+                math.hypot(vx_r - vx_true, vy_r - vy_true) > 0.05 or abs(wz - wz_true) > 0.10
+            ):
+                vx_r, vy_r, wz = vx_true, vy_true, wz_true
+        elif has_planar:
+            vx_r, vy_r, wz = vx_true, vy_true, wz_true
         else:
             vx_r, vy_r, wz = 0.0, 0.0, 0.0
 

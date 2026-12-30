@@ -80,7 +80,7 @@ def _update_occupancy_grid_any_lidar(
     # 360-ray multi-ring projection into grid_map.lidar_grid, then fuse depth layers cleanly
     if ranges is not None and angles is not None:
         ox, oy = lidar_origin_xy
-        clear_cap = min(max_r - 0.15, 7.5)
+        clear_cap = min(max_r - 0.15, float(config.LIDAR_MAX_RANGE))
         for a, r in zip(angles, ranges):
             if np.isnan(r):
                 continue
@@ -236,9 +236,15 @@ def run_simulation(args) -> None:
         detector = CameraObjectDetector(model)
 
         # Estimation, Scan-Matching SLAM & MCL Localization
+        lidar_site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, config.LIDAR_SITE_NAME)
+        bp0, bq0 = controller._get_base_world_pose()
+        sp0 = data.site_xpos[lidar_site_id].copy()
+        lidar_rel0, _ = controller._world_to_base(sp0, np.array([1.0, 0.0, 0.0, 0.0]), bp0, bq0)
+        lidar_offset = (float(lidar_rel0[0]), float(lidar_rel0[1]))
+
         estimator = BaseStateEstimator(model, data, controller) if (args.use_ekf or args.use_slam or args.use_mcl) else None
         half_m = config.MAP_SIZE_M * 0.5
-        slam = GridSLAM(res=0.08, xlim=(-half_m, half_m), ylim=(-half_m, half_m)) if args.use_slam else None
+        slam = GridSLAM(res=0.08, xlim=(-half_m, half_m), ylim=(-half_m, half_m), lidar_offset=lidar_offset) if args.use_slam else None
         mcl = None
         if args.use_mcl:
             if args.mcl_map and os.path.isfile(args.mcl_map):
@@ -406,6 +412,7 @@ def run_simulation(args) -> None:
                 navigator.update_live_obstacles(np.vstack(obs_chunks) if obs_chunks else None)
 
                 # Choose pose source: SLAM/EKF when enabled, else ground-truth controller pose
+                using_est = False
                 if slam is not None and latest_lidar_pkt.get("ranges_2d") is not None and estimator is not None:
                     map_pose = slam.update(
                         estimator.x[:3],
@@ -415,6 +422,7 @@ def run_simulation(args) -> None:
                         estimator=estimator,
                     )
                     rx, ry, ryaw = float(map_pose[0]), float(map_pose[1]), float(map_pose[2])
+                    using_est = True
                     if args.use_mcl and mcl is None and slam.scan_count >= 15:
                         mcl = ParticleLocalizer.from_slam(slam)
                         mcl.reset_around(rx, ry, ryaw)
@@ -426,13 +434,24 @@ def run_simulation(args) -> None:
                     )
                     prev_ekf_pose = estimator.x[:3].copy()
                     rx, ry, ryaw = float(est[0]), float(est[1]), float(est[2])
+                    using_est = True
                 elif estimator is not None and args.use_ekf:
                     rx, ry, ryaw = float(estimator.x[0]), float(estimator.x[1]), float(estimator.x[2])
+                    using_est = True
                 else:
                     rx, ry, ryaw = controller.get_base_xy_yaw()
 
-                site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, config.LIDAR_SITE_NAME)
-                lidar_xy = (float(data.site_xpos[site_id][0]), float(data.site_xpos[site_id][1]))
+                if using_est:
+                    cy, sy = math.cos(ryaw), math.sin(ryaw)
+                    lidar_xy = (
+                        rx + cy * lidar_offset[0] - sy * lidar_offset[1],
+                        ry + sy * lidar_offset[0] + cy * lidar_offset[1],
+                    )
+                else:
+                    lidar_xy = (
+                        float(data.site_xpos[lidar_site_id][0]),
+                        float(data.site_xpos[lidar_site_id][1]),
+                    )
                 _update_occupancy_grid_any_lidar(
                     grid_map, rx, ry, ryaw, latest_lidar_pkt, lidar_xy,
                     latest_depth_occ, latest_depth_free, latest_wrist_occ, latest_wrist_free,
