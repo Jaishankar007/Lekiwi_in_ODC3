@@ -232,17 +232,21 @@ def _extract_changed_clusters(
         center = np.mean(pts_i, axis=0)
         mean_rgb = np.mean(rgb_i, axis=0)
 
-        # Reject edge/grazing gaps on persistent structures that still have reference points nearby at this height
-        rxy_ref = np.hypot(pts_ref[:, 0] - center[0], pts_ref[:, 1] - center[1])
-        same_height_ref = np.sum(
-            (rxy_ref <= 0.105)
-            & (pts_ref[:, 2] >= center[2] - 0.018)
-            & (pts_ref[:, 2] <= center[2] + 0.045)
+        # Reject edge/grazing gaps on persistent structures (chairs, partitions, walls) that
+        # have reference points immediately adjacent to the cluster's 3D bounding box
+        in_pad_same_h = (
+            (pts_ref[:, 0] >= bbox_min[0] - 0.065)
+            & (pts_ref[:, 0] <= bbox_max[0] + 0.065)
+            & (pts_ref[:, 1] >= bbox_min[1] - 0.065)
+            & (pts_ref[:, 1] <= bbox_max[1] + 0.065)
+            & (pts_ref[:, 2] >= bbox_min[2] - 0.015)
+            & (pts_ref[:, 2] <= bbox_max[2] + 0.035)
         )
-        if int(same_height_ref) >= 3:
+        if int(np.sum(in_pad_same_h)) >= 12:
             continue
 
-        # Reject static structure fragments (e.g. chairs/dividers) occluded beneath upper geometry present in reference
+        # Reject static structure fragments occluded beneath upper geometry present in reference
+        rxy_ref = np.hypot(pts_ref[:, 0] - center[0], pts_ref[:, 1] - center[1])
         above_ref = np.sum((rxy_ref <= 0.14) & (pts_ref[:, 2] > bbox_max[2] + 0.02))
         if int(above_ref) >= 3:
             continue

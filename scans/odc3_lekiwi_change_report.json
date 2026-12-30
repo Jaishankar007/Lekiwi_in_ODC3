@@ -1,12 +1,88 @@
 {
-  "any_object_moved": false,
-  "moved": [],
-  "removed": [],
+  "any_object_moved": true,
+  "moved": [
+    {
+      "from_xyz": [
+        1.8999,
+        2.2999,
+        0.0902
+      ],
+      "to_xyz": [
+        -3.0682,
+        1.9453,
+        0.0884
+      ],
+      "delta_xyz": [
+        -4.9681,
+        -0.3546,
+        -0.0018
+      ],
+      "distance_m": 4.9807,
+      "mean_rgb": [
+        175,
+        70,
+        201
+      ],
+      "old_points": 148,
+      "new_points": 142
+    },
+    {
+      "from_xyz": [
+        6.75,
+        -1.0999,
+        0.0894
+      ],
+      "to_xyz": [
+        7.25,
+        -2.8591,
+        0.0933
+      ],
+      "delta_xyz": [
+        0.5,
+        -1.7592,
+        0.0039
+      ],
+      "distance_m": 1.8289,
+      "mean_rgb": [
+        192,
+        47,
+        49
+      ],
+      "old_points": 134,
+      "new_points": 184
+    }
+  ],
+  "removed": [
+    {
+      "center_xyz": [
+        5.1988,
+        -1.6988,
+        0.0885
+      ],
+      "mean_rgb": [
+        50,
+        180,
+        86
+      ],
+      "bbox_min": [
+        5.135,
+        -1.765,
+        0.0329
+      ],
+      "bbox_max": [
+        5.265,
+        -1.635,
+        0.1199
+      ],
+      "num_points": 152,
+      "peak_diff_m": 0.12
+    }
+  ],
   "added": [],
   "stats": {
-    "scan1_points": 31371,
-    "scan2_points": 31248,
-    "old_clusters": 0,
-    "new_clusters": 0
+    "scan1_points": 1370527,
+    "scan2_points": 1369465,
+    "old_clusters": 3,
+    "new_clusters": 2
   }
 }
