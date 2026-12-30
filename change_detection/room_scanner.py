@@ -101,10 +101,12 @@ def _load_objective1_model(
     scene_xml_path: str,
     robot_type: str,
     inject_odc3_props: bool = True,
+    random_chairs: bool = False,
+    chair_seed: int | None = None,
 ) -> tuple[mujoco.MjModel, tuple[float, float, float] | None]:
     """Loads workspace XML with selectable robot (`lekiwi` or `tidybot`) and ODC3 tabletop props."""
     is_odc3 = "odc3" in os.path.basename(scene_xml_path).lower()
-    if robot_type == "lekiwi" and not (is_odc3 and inject_odc3_props):
+    if robot_type == "lekiwi" and not (is_odc3 and (inject_odc3_props or random_chairs)):
         return mujoco.MjModel.from_xml_path(scene_xml_path), None
 
     tree = ET.parse(scene_xml_path)
@@ -144,7 +146,13 @@ def _load_objective1_model(
     tmp_xml = os.path.join(REPO_ROOT, f"_tmp_obj4_scan_{robot_type}.xml")
     tree.write(tmp_xml, encoding="unicode")
     try:
-        model = mujoco.MjModel.from_xml_path(tmp_xml)
+        if random_chairs and is_odc3:
+            from Objective_4_Combined.ergochair_actor import randomize_odc3_chairs_in_spec
+            spec = mujoco.MjSpec.from_file(tmp_xml)
+            randomize_odc3_chairs_in_spec(spec, seed=chair_seed)
+            model = spec.compile()
+        else:
+            model = mujoco.MjModel.from_xml_path(tmp_xml)
     finally:
         if os.path.exists(tmp_xml):
             os.remove(tmp_xml)

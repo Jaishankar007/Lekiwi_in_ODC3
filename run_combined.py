@@ -188,10 +188,11 @@ def run_simulation(args) -> None:
     config.MAP_ROBOT_RADIUS_M = r_prof["map_robot_radius"]
     config.ROBOT_MAX_Z_CLEARANCE = r_prof["max_z_clearance"]
 
-    # On ODC3, make all 48 existing chairs selectable & movable by default in interactive / demo_dynamic
-    has_odc3_chairs = (args.env == "odc3") and (args.mode in ("interactive", "demo_dynamic")) and (not args.no_dynamic_chairs)
+    # On ODC3 (both proper and randomized chairs), make all 48 chairs selectable & movable in interactive / demo_dynamic
+    has_odc3_chairs = args.env.startswith("odc3") and (args.mode in ("interactive", "demo_dynamic")) and (not args.no_dynamic_chairs)
     add_chair = args.dynamic_chair or (args.mode == "demo_dynamic") or has_odc3_chairs
     auto_chair = args.auto_chair or (args.mode == "demo_dynamic")
+    use_random_chairs = config.RANDOM_CHAIRS or bool(getattr(args, "random_chairs", False))
 
     try:
         model, spawn_override = load_combined_model(
@@ -200,6 +201,8 @@ def run_simulation(args) -> None:
             add_dynamic_chair=add_chair,
             add_pick_props=(args.mode != "change_detect"),
             add_imu=True,
+            random_chairs=use_random_chairs,
+            chair_seed=getattr(args, "chair_seed", None),
         )
         data = mujoco.MjData(model)
         controller = TidyBotController(model, data)
@@ -619,7 +622,7 @@ def run_simulation(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Objective 4 Combined: Integrated Mobile Manipulator Stack")
-    parser.add_argument("--env", default="odc3", choices=list(config.ENV_PROFILES.keys()))
+    parser.add_argument("--env", default="odc3", choices=list(config.ENV_PROFILES.keys()), help="odc3 (proper chairs) or odc3_random (random chairs each run)")
     parser.add_argument("--robot", default=None, help="1 / lekiwi (default) or 2 / tidybot")
     parser.add_argument("--lidar-mode", default="2d_rgbd", choices=["2d_rgbd", "3d_multiring"], help="Toggle sensor suite")
     parser.add_argument("--planner", default="dwa", choices=["dwa", "astar"], help="Holonomic DWA vs Centerline A*")
@@ -634,8 +637,10 @@ def main() -> None:
     parser.add_argument("--use-slam", action="store_true", help="Enable correlative scan-matching GridSLAM")
     parser.add_argument("--use-mcl", action="store_true", help="Enable Particle Filter MCL")
     parser.add_argument("--mcl-map", default=None, help="Optional saved GridSLAM .npz map path for MCL")
-    parser.add_argument("--dynamic-chair", action="store_true", help="Enable movable ODC3 chairs (or Ergochair in warehouse)")
+    parser.add_argument("--dynamic-chair", action="store_true", help="Enable movable ODC3 chairs")
     parser.add_argument("--no-dynamic-chairs", action="store_true", help="Keep all ODC3 chairs static")
+    parser.add_argument("--random-chairs", action="store_true", help="Randomize ODC3 chair positions (also set by --env odc3_random)")
+    parser.add_argument("--chair-seed", type=int, default=None, help="Optional RNG seed for random chair layout")
     parser.add_argument("--chair-name", default=None, help="Initial ODC3 chair name substring to select")
     parser.add_argument("--auto-chair", action="store_true", help="Auto-patrol selected chair across aisle")
     parser.add_argument("--demo-move", action="append", default=[], help="Optional explicit moves name:x:y[:z] for change_detect")

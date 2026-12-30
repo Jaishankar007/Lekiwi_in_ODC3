@@ -225,8 +225,13 @@ def run_change_detect_combined(args) -> None:
     config.MAP_ROBOT_RADIUS_M = r_prof["map_robot_radius"]
     config.ROBOT_MAX_Z_CLEARANCE = r_prof["max_z_clearance"]
 
+    use_random_chairs = config.RANDOM_CHAIRS or bool(getattr(args, "random_chairs", False))
     model, spawn_override = _load_objective1_model(
-        config.SCENE_XML_PATH, robot_type=robot_type, inject_odc3_props=True
+        config.SCENE_XML_PATH,
+        robot_type=robot_type,
+        inject_odc3_props=True,
+        random_chairs=use_random_chairs,
+        chair_seed=getattr(args, "chair_seed", None),
     )
     data = mujoco.MjData(model)
     controller = TidyBotController(model, data)

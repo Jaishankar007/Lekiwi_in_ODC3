@@ -2,37 +2,36 @@ import os
 import numpy as np
 
 # Scene & Robot Identifiers
-SCENE_XML_PATH = "warehouse.xml"
+SCENE_XML_PATH = "odc3_workspace.xml"
 LIDAR_SITE_NAME = "lidar_site"
+RANDOM_CHAIRS = False
 
 ENV_PROFILES = {
-    "warehouse": {
-        "scene": "warehouse.xml",
-        "map_size_m": 20.0,
-        "map_save_path": os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps", "warehouse_map.npz"),
-    },
     "odc3": {
         "scene": "odc3_workspace.xml",
         "map_size_m": 24.0,
+        "random_chairs": False,
         "map_save_path": os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps", "odc3_map.npz"),
     },
-    "odc3_no_chairs": {
-        "scene": "odc3_workspace_no_chairs.xml",
+    "odc3_random": {
+        "scene": "odc3_workspace.xml",
         "map_size_m": 24.0,
-        "map_save_path": os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps", "odc3_no_chairs_map.npz"),
+        "random_chairs": True,
+        "map_save_path": os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps", "odc3_random_map.npz"),
     },
 }
 
 
-def configure_environment(env_name: str = "warehouse"):
-    """Configures scene path and map bounds for the selected workspace."""
-    global SCENE_XML_PATH, MAP_SIZE_M, MAP_SAVE_PATH
+def configure_environment(env_name: str = "odc3"):
+    """Configures scene path, chair layout mode, and map bounds for the selected ODC3 workspace."""
+    global SCENE_XML_PATH, MAP_SIZE_M, MAP_SAVE_PATH, RANDOM_CHAIRS
     if env_name not in ENV_PROFILES:
         raise ValueError(f"Unknown environment '{env_name}'. Valid: {list(ENV_PROFILES)}")
     prof = ENV_PROFILES[env_name]
     SCENE_XML_PATH = prof["scene"]
     MAP_SIZE_M = prof["map_size_m"]
     MAP_SAVE_PATH = prof["map_save_path"]
+    RANDOM_CHAIRS = bool(prof.get("random_chairs", False))
 
 # Base & Arm Speeds / IK Parameters (LeKiwi 3-wheel omni-drive + SO-ARM100)
 BASE_LIN_SPEED = 0.62    # m/s

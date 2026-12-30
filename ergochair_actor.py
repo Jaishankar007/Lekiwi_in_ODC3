@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import os
 import xml.etree.ElementTree as ET
+import cv2
 import mujoco
 import numpy as np
 
@@ -90,6 +91,112 @@ def _apply_base_spawn(model: mujoco.MjModel, data: mujoco.MjData, pose_xyyaw: tu
     mujoco.mj_forward(model, data)
 
 
+def randomize_odc3_chairs_in_spec(spec: mujoco.MjSpec, seed: int | None = None) -> int:
+    """Randomizes all ODC3 `*_chair` body XY + yaw poses into collision-free open spots."""
+    chair_specs = [b for b in spec.bodies if b.name.endswith("_chair")]
+    if not chair_specs:
+        return 0
+
+    m0 = spec.compile()
+    d0 = mujoco.MjData(m0)
+    mujoco.mj_forward(m0, d0)
+
+    ignore_roots: set[int] = set()
+    for b in range(m0.nbody):
+        bname = mujoco.mj_id2name(m0, mujoco.mjtObj.mjOBJ_BODY, b) or ""
+        if bname.endswith("_chair") or bname in ("base_plate_layer_1_link", "base_link"):
+            ignore_roots.add(b)
+    for j in range(m0.njnt):
+        if m0.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE:
+            ignore_roots.add(int(m0.jnt_bodyid[j]))
+
+    ignore_bodies: set[int] = set()
+    keepout_xys: list[tuple[float, float, float]] = [
+        (7.07, 0.0, 0.90),   # LeKiwi spawn clearance
+        (6.95, -2.0, 0.90),  # TidyBot spawn clearance
+    ]
+    for b in range(m0.nbody):
+        cur = b
+        while cur > 0:
+            if cur in ignore_roots:
+                ignore_bodies.add(b)
+                break
+            cur = int(m0.body_parentid[cur])
+    for j in range(m0.njnt):
+        if m0.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE:
+            bid = int(m0.jnt_bodyid[j])
+            keepout_xys.append((float(d0.xpos[bid][0]), float(d0.xpos[bid][1]), 0.45))
+
+    res = 0.10
+    xs = np.arange(-10.5, 8.0, res)
+    ys = np.arange(-4.2, 4.2, res)
+    occ = np.zeros((len(ys), len(xs)), dtype=np.uint8)
+    gid = np.zeros(1, dtype=np.int32)
+    down = np.array([0.0, 0.0, -1.0], dtype=float)
+    for iy, y in enumerate(ys):
+        for ix, x in enumerate(xs):
+            dist = float(mujoco.mj_ray(m0, d0, np.array([x, y, 1.6]), down, None, 1, -1, gid))
+            if dist >= 0.0:
+                hz = 1.6 - dist
+                g = int(gid[0])
+                bid = int(m0.geom_bodyid[g]) if g >= 0 else -1
+                if hz > 0.02 and bid not in ignore_bodies:
+                    occ[iy, ix] = 1
+
+    clr = cv2.distanceTransform((occ == 0).astype(np.uint8), cv2.DIST_L2, 5) * res
+    rng = np.random.default_rng(seed)
+
+    placed_xys: list[tuple[float, float]] = []
+    n_needed = len(chair_specs)
+    for pass_desk, pass_chair in ((0.35, 0.62), (0.30, 0.56), (0.26, 0.48), (0.20, 0.40)):
+        idx = np.argwhere(clr >= pass_desk)
+        rng.shuffle(idx)
+        for iy, ix in idx:
+            wx, wy = float(xs[ix]), float(ys[iy])
+            if not (-9.8 <= wx <= 7.1 and -3.5 <= wy <= 3.5):
+                continue
+            if any(math.hypot(wx - kx, wy - ky) < kr for kx, ky, kr in keepout_xys):
+                continue
+            if all(math.hypot(wx - px, wy - py) >= pass_chair for px, py in placed_xys):
+                placed_xys.append((wx, wy))
+                if len(placed_xys) == n_needed:
+                    break
+        if len(placed_xys) == n_needed:
+            break
+
+    order = list(range(len(chair_specs)))
+    rng.shuffle(order)
+    moved = 0
+    for slot_i, spec_i in enumerate(order):
+        if slot_i >= len(placed_xys):
+            break
+        cb = chair_specs[spec_i]
+        cid = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, cb.name)
+        if cid < 0:
+            continue
+        p_bid = int(m0.body_parentid[cid])
+        p_pos = d0.xpos[p_bid]
+        R_p = d0.xmat[p_bid].reshape(3, 3)
+
+        wx, wy = placed_xys[slot_i]
+        wz = float(d0.xpos[cid][2])
+        local_pos = R_p.T @ (np.array([wx, wy, wz], dtype=float) - p_pos)
+
+        yaw = float(rng.uniform(-math.pi, math.pi))
+        cy, sy = math.cos(yaw), math.sin(yaw)
+        R_w = np.array([[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+        R_loc = R_p.T @ R_w
+        local_quat = np.zeros(4, dtype=float)
+        mujoco.mju_mat2Quat(local_quat, R_loc.flatten())
+
+        cb.pos = [float(local_pos[0]), float(local_pos[1]), float(local_pos[2])]
+        cb.quat = [float(local_quat[0]), float(local_quat[1]), float(local_quat[2]), float(local_quat[3])]
+        moved += 1
+
+    print(f"[ODC3] Randomized {moved}/{len(chair_specs)} chair positions cleanly (seed={seed}).")
+    return moved
+
+
 def load_combined_model(
     scene_xml_path: str,
     robot_type: str = "lekiwi",
@@ -98,6 +205,8 @@ def load_combined_model(
     inject_odc3_props: bool = False,
     add_pick_props: bool = False,
     add_imu: bool = True,
+    random_chairs: bool = False,
+    chair_seed: int | None = None,
 ) -> tuple[mujoco.MjModel, tuple[float, float, float] | None]:
     """Build combined MuJoCo model with selectable robot, IMU sensors, and optional dynamic chair."""
     is_odc3 = "odc3" in os.path.basename(scene_xml_path).lower()
@@ -189,6 +298,10 @@ def load_combined_model(
                     objtype=mujoco.mjtObj.mjOBJ_SITE,
                     objname="imu_site",
                 )
+
+        # Randomize chair positions when requested (`--env odc3_random` / `--random-chairs`)
+        if random_chairs and is_odc3:
+            randomize_odc3_chairs_in_spec(spec, seed=chair_seed)
 
         # Make ALL existing ODC3 *_chair bodies movable on floor (no extra chair spawned on ODC3);
         # in Warehouse (which has no chairs), spawn Ergochair as the dynamic test chair.

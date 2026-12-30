@@ -416,28 +416,19 @@ def record_07_teleop_and_workspaces() -> None:
         mp1.close_and_wait(hwnd1)
         time.sleep(1.0)
 
-        # 2. ODC3 No Chairs workspace
-        mp2 = MonitoredProcess(["--env", "odc3_no_chairs", "--robot", "1", "--lidar-mode", "2d_rgbd", "--speed", "1.5"])
+        # 2. ODC3 workspace with randomized chair positions
+        mp2 = MonitoredProcess(["--env", "odc3_random", "--robot", "1", "--lidar-mode", "2d_rgbd", "--speed", "1.5"])
         hwnd2, _ = _setup_mujoco_window(10, 10, 1220, 820, zoom_notches=42, topdown=True)
         _arrange_window("TidyBot 2D Warehouse Map", 1250, 20, 520, 520, timeout_s=4.0)
         focus_window(hwnd2)
         hold_key("up", 1.5)
         hold_key("right", 0.8)
         hold_key("w", 0.6)
+        press_key("7")
+        time.sleep(0.3)
+        hold_key("u", 0.8)
         time.sleep(1.0)
         mp2.close_and_wait(hwnd2)
-        time.sleep(1.0)
-
-        # 3. Warehouse workspace with dynamic Ergochair
-        mp3 = MonitoredProcess(["--env", "warehouse", "--robot", "1", "--lidar-mode", "2d_rgbd", "--dynamic-chair", "--speed", "1.5"])
-        hwnd3, _ = _setup_mujoco_window(10, 10, 1220, 820, zoom_notches=42, topdown=True)
-        _arrange_window("TidyBot 2D Warehouse Map", 1250, 20, 520, 520, timeout_s=4.0)
-        focus_window(hwnd3)
-        hold_key("up", 1.2)
-        hold_key("u", 1.0)
-        hold_key("y", 1.0)
-        time.sleep(1.0)
-        mp3.close_and_wait(hwnd3)
     finally:
         frames = rec.stop()
         print(f"Saved 07 video ({frames} frames)")
