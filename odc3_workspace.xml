@@ -1,0 +1,41 @@
+<mujoco model="lekiwi_odc3_workspace">
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <map znear="0.001"/>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.25 0.25 0.25" specular="0.1 0.1 0.1"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+  </visual>
+
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic" impratio="10"/>
+
+  <default>
+    <geom friction="1.0 0.005 0.0001" condim="3" solref="0.02 1" solimp="0.9 0.95 0.001"/>
+  </default>
+
+  <!-- Include LeKiwi Mobile Manipulator (12 DoFs) + Full ODC3 Workspace (48 desks, 144 drawers, 48 chairs, glass border) -->
+  <include file="lekiwi_robot.xml"/>
+  <include file="odc3_model_with_chairs.xml"/>
+
+  <statistic center="-1.31 0 0.5" extent="11.0"/>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0.05 0.08 0.12" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" file="assets/odc3_carpet_mat.png"/>
+    <material name="groundplane" texture="groundplane" texuniform="false" texrepeat="1 1" reflectance="0"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 -4 6" dir="0 0.4 -1" directional="true" diffuse="0.8 0.8 0.8" castshadow="false"/>
+    <light pos="-6 4 6" dir="0.3 -0.4 -1" directional="true" diffuse="0.5 0.5 0.55" castshadow="false"/>
+    <light pos="5 4 6" dir="-0.3 -0.4 -1" directional="true" diffuse="0.5 0.5 0.55" castshadow="false"/>
+    <geom name="floor" pos="-1.31 0 0" size="9.02 3.84 0.05" type="plane" material="groundplane"/>
+    <site name="lekiwi_spawn_pad" type="cylinder" pos="7.075 0.0 0.002" size="0.28 0.002" rgba="0.2 0.85 0.4 0.30"/>
+  </worldbody>
+
+  <keyframe>
+    <key name="home"
+         qpos="7.075 0 3.14159265 0 0 0 0 -1.6 0.8 0.8 1.5708 0.6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+         ctrl="7.075 0 3.14159265 0 0 0 0 -1.6 0.8 0.8 1.5708 0.6"/>
+  </keyframe>
+</mujoco>
